@@ -154,6 +154,35 @@ const scope = { crypto: globalThis.crypto };
     return true;
   }
 
+  /** Mark work started on the day, or the local minute for clock work, its progress
+   * leaves 0 for a share below 100 %. Start becomes now in the plan's time zone and
+   * the length is kept: in work days with a work calendar, otherwise in days or
+   * minutes. Undated work, milestones and incoming records keep their dates.
+   * Return whether a date changed. */
+  function recordStart(
+    project,
+    item,
+    previousProgress,
+    { now = Date.now(), timeZone = project?.manifest?.timeZone, calendar = null } = {},
+  ) {
+    if (!item || item.type === 'milestone' || item.type === 'period' || item.source) return false;
+    const progress = Number(item.progress) || 0;
+    if ((Number(previousProgress) || 0) !== 0 || progress <= 0 || progress >= 100) return false;
+    if (item.start === undefined || item.end === undefined) return false;
+    const minute = localFollowUpMinute(now, timeZone);
+    const start = isClock(item.start) ? minute : minute.slice(0, 10);
+    if (start === item.start) return false;
+    let end;
+    if (isClock(item.start))
+      end = valueAt(timeOf(start) + timeOf(item.end) - timeOf(item.start), item.end);
+    else if (calendar) {
+      const length = calendar.durationOf(timeOf(item.start), timeOf(item.end));
+      end = valueAt(calendar.lastWorkDay(timeOf(start), length), item.end);
+    } else end = valueAt(timeOf(start) + timeOf(item.end) - timeOf(item.start), item.end);
+    Object.assign(item, { start, end });
+    return true;
+  }
+
   // Only two clock values imply a minute comparison. A day value carries
   // no time of day, so compare dates using the plan schedule when either side is a day.
   function scheduleVariance(baseline, value, calendar) {
@@ -328,6 +357,7 @@ const scope = { crypto: globalThis.crypto };
     scheduledFinish,
     localFollowUpMinute,
     recordCompletion,
+    recordStart,
     scheduleVariance,
     startingAt,
     holdsLocalTimes,
@@ -976,6 +1006,7 @@ const scope = { crypto: globalThis.crypto };
   // How far into another activity one may start; 100, after its end, is the
   // default and is never stored.
   const START_AFTER_VALUES = new Set([0, 25, 50, 75]);
+  const STATUS_VALUES = Object.freeze(['waiting', 'ready', 'in-progress', 'done']);
 
   function createFactory({ calendar, invalid, requireRecord, requireArray, uuidValue }) {
     const { DAY, dateTimestamp, dayAfter, isClock, startingAt, timeOf, timeAfter } = calendar;
@@ -1028,10 +1059,10 @@ const scope = { crypto: globalThis.crypto };
     }
 
     /*
-     * The predecessors that keep a record from being done: each activity or
-     * milestone it waits for until it is done, or an activity until the
-     * share it may start after. A period is time, not work, and never holds
-     * a record back.
+     * The predecessors that keep a record from being ready or done: each
+     * milestone until checked off (100 %), each activity until done (100 %),
+     * started (> 0 % for startAfter 0), or at least its required share
+     * (25, 50 or 75 %). A period holds dates only and never blocks work.
      */
     function completionBlockers(item, recordsById) {
       const blockers = [];
@@ -1039,11 +1070,26 @@ const scope = { crypto: globalThis.crypto };
         const predecessor = recordsById.get(id);
         if (!predecessor || predecessor.type === 'period') continue;
         const progress = predecessor.progress ?? 0,
-          required = item.startAfter?.[id] ?? 100;
-        if (progress < required)
+          required = predecessor.type === 'milestone' ? 100 : (item.startAfter?.[id] ?? 100);
+        if (required === 0 ? progress <= 0 : progress < required)
           blockers.push({ id, title: predecessor.title, progress, required });
       }
       return blockers;
+    }
+
+    /*
+     * Derived execution status for an activity or milestone:
+     * 'done' (100 %), 'in-progress' (> 0 %), 'waiting' (0 % with unreached
+     * predecessors), or 'ready' (0 % with all predecessors reached).
+     * Periods are not work and return null.
+     */
+    function workStatus(item, recordsById) {
+      if (!item || item.type === 'period') return null;
+      const progress = item.progress ?? 0;
+      if (progress === 100) return { status: 'done', waitingFor: [] };
+      if (progress > 0) return { status: 'in-progress', waitingFor: [] };
+      const waitingFor = completionBlockers(item, recordsById);
+      return { status: waitingFor.length ? 'waiting' : 'ready', waitingFor };
     }
 
     // A merged candidate can supply new dependencies while completion still
@@ -1155,9 +1201,11 @@ const scope = { crypto: globalThis.crypto };
 
     return {
       START_AFTER_VALUES,
+      STATUS_VALUES,
       normalizeDependencies,
       normalizeStartAfter,
       startThreshold,
+      workStatus,
       completionBlockers,
       completionDecision,
       waitsUntil,
@@ -1166,7 +1214,7 @@ const scope = { crypto: globalThis.crypto };
     };
   }
 
-  return { START_AFTER_VALUES, createFactory };
+  return { START_AFTER_VALUES, STATUS_VALUES, createFactory };
 });
 
 /*
@@ -1185,7 +1233,15 @@ const scope = { crypto: globalThis.crypto };
 })(typeof globalThis !== 'undefined' ? globalThis : this, function projectFiltersModule() {
   'use strict';
 
-  function createFactory({ invalid, isRecord, PROGRESS_AXIS, PROGRESS_FILTER }) {
+  function createFactory({
+    invalid,
+    isRecord,
+    PROGRESS_AXIS,
+    PROGRESS_FILTER,
+    STATUS_AXIS,
+    STATUS_FILTER,
+    workStatus,
+  }) {
     /**
      * One view filter as `{ values, exclude }`, or null when it filters
      * nothing. A filter is stored as one option ID, `""` for none, or
@@ -1215,7 +1271,10 @@ const scope = { crypto: globalThis.crypto };
       const result = {};
       if (!isRecord(filters)) return result;
       const byId = new Map(
-        [...dimensions, PROGRESS_FILTER].map((dimension) => [dimension.id, dimension]),
+        [PROGRESS_FILTER, STATUS_FILTER, ...dimensions].map((dimension) => [
+          dimension.id,
+          dimension,
+        ]),
       );
       for (const [dimensionId, stored] of Object.entries(filters)) {
         const dimension = byId.get(dimensionId);
@@ -1267,7 +1326,12 @@ const scope = { crypto: globalThis.crypto };
      * description or dimension values. The editor, screens and
      * screen-link snapshots share this test.
      */
-    function activityMatcher({ filters = {}, query = '' } = {}, dimensions = [], locale) {
+    function activityMatcher(
+      { filters = {}, query = '' } = {},
+      dimensions = [],
+      locale,
+      options = {},
+    ) {
       const set = Object.entries(filters || {})
         .map(([dimension, stored]) => [dimension, filterSelection(stored)])
         .filter(([, selection]) => selection);
@@ -1276,13 +1340,28 @@ const scope = { crypto: globalThis.crypto };
         dimension.id,
         new Map(dimension.options.map((choice) => [choice.id, choice.name])),
       ]);
+      const builtInStatus = !dimensions.some((dimension) => dimension.id === STATUS_AXIS);
+      const needsStatus = builtInStatus && set.some(([dimension]) => dimension === STATUS_AXIS);
+      let resolveStatus = options.statusOf || null;
+      if (needsStatus && !resolveStatus && options.project) {
+        const byId = new Map((options.project.items || []).map((record) => [record.id, record]));
+        resolveStatus = (item) => workStatus(item, byId)?.status || '';
+      }
       return (item) =>
         set.every(
           ([dimension, { values, exclude }]) =>
             values.includes(
               dimension === PROGRESS_AXIS
                 ? String(item.progress ?? 0)
-                : item.values?.[dimension] || '',
+                : builtInStatus && dimension === STATUS_AXIS
+                  ? resolveStatus
+                    ? resolveStatus(item)
+                    : (item.progress ?? 0) === 100
+                      ? 'done'
+                      : (item.progress ?? 0) > 0
+                        ? 'in-progress'
+                        : 'ready'
+                  : item.values?.[dimension] || '',
             ) !== exclude,
         ) &&
         (!search ||
@@ -1368,6 +1447,7 @@ const scope = { crypto: globalThis.crypto };
     timeAfter,
     scheduledFinish,
     recordCompletion,
+    recordStart,
     startingAt,
     holdsLocalTimes,
     valueAt,
@@ -1382,7 +1462,16 @@ const scope = { crypto: globalThis.crypto };
 
   const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
-  const VIEWS = new Set(['grid', 'timeline', 'list', 'flow', 'dashboard']);
+  const VIEWS = new Set([
+    'grid',
+    'timeline',
+    'list',
+    'flow',
+    'dashboard',
+    'wheel',
+    'agenda',
+    'calendar',
+  ]);
   const RESOLUTIONS = new Set(['year', 'quarter', 'month', 'week']);
   const TEXT_MODES = new Set(['hide', 'beside', 'run-past', 'fit', 'under']);
   const ACTIVITY_ROW_MODES = new Set(['single', 'single-label', 'compact']);
@@ -1401,6 +1490,7 @@ const scope = { crypto: globalThis.crypto };
   // it never names a dimension.
   const ASSIGNEE_AXIS = 'assignee';
   const PROGRESS_AXIS = 'progress';
+  const STATUS_AXIS = 'status';
   const FOLLOW_UP_COLOR = 'follow-up-status';
   // Values renamed when their default changed. Reading one gives the new
   // default, so stored views, calendars and links take up the new look once;
@@ -1432,6 +1522,11 @@ const scope = { crypto: globalThis.crypto };
   const PROGRESS_FILTER = Object.freeze({
     id: PROGRESS_AXIS,
     options: Object.freeze([...PROGRESS_VALUES].map((value) => ({ id: String(value) }))),
+  });
+  const STATUS_VALUES = dependenciesModule.STATUS_VALUES;
+  const STATUS_FILTER = Object.freeze({
+    id: STATUS_AXIS,
+    options: Object.freeze(STATUS_VALUES.map((value) => ({ id: value }))),
   });
   // Allowed values of enumerated fields, published read-only so the model
   // specification test can compare them with docs/model-spec.md.
@@ -1751,6 +1846,7 @@ const scope = { crypto: globalThis.crypto };
     normalizeDependencies,
     normalizeStartAfter,
     startThreshold,
+    workStatus,
     completionBlockers,
     completionDecision,
     validateItemDependencies,
@@ -1769,6 +1865,9 @@ const scope = { crypto: globalThis.crypto };
       isRecord,
       PROGRESS_AXIS,
       PROGRESS_FILTER,
+      STATUS_AXIS,
+      STATUS_FILTER,
+      workStatus,
     });
 
   function normalizeManifest(value, registry = makeIdRegistry()) {
@@ -2089,12 +2188,13 @@ const scope = { crypto: globalThis.crypto };
   // Board rows and columns and timeline grouping may also be the assignee.
   function normalizeAxisReference(value, validIds, path, board = false) {
     if (board && value === PROGRESS_AXIS) return value;
+    if (board === true && value === STATUS_AXIS) return value;
     if (value === ASSIGNEE_AXIS) return value;
     if (value === undefined || value === '') return '';
     if (typeof value !== 'string' || !validIds.has(value))
       invalid(
         path,
-        `must reference a manifest dimension, be "${ASSIGNEE_AXIS}"${board ? `, "${PROGRESS_AXIS}"` : ''} or be empty`,
+        `must reference a manifest dimension, be "${ASSIGNEE_AXIS}"${board ? `, "${PROGRESS_AXIS}"` : ''}${board === true ? `, "${STATUS_AXIS}"` : ''} or be empty`,
       );
     return value;
   }
@@ -2133,6 +2233,7 @@ const scope = { crypto: globalThis.crypto };
     'dependsOn',
     'description',
     'progress',
+    'status',
     'estimatedCostMinor',
     ...TRACKING_LIST_COLUMNS,
   ]);
@@ -2154,14 +2255,17 @@ const scope = { crypto: globalThis.crypto };
       const name = stringValue(source.name, `${path}.name`, 100, true);
       const mode = source.view === undefined ? 'grid' : source.view;
       if (!VIEWS.has(mode))
-        invalid(`${path}.view`, 'must be grid, timeline, list, flow, or dashboard');
+        invalid(
+          `${path}.view`,
+          'must be grid, timeline, list, flow, dashboard, wheel, agenda, or calendar',
+        );
       const rowAxis = normalizeAxisReference(source.row, dimensions, `${path}.row`, true);
       const col = normalizeAxisReference(source.col, dimensions, `${path}.col`, true);
       const row = rowAxis === col ? '' : rowAxis;
       const color =
         source.color === FOLLOW_UP_COLOR
           ? FOLLOW_UP_COLOR
-          : normalizeAxisReference(source.color, dimensions, `${path}.color`, true);
+          : normalizeAxisReference(source.color, dimensions, `${path}.color`, 'color');
       const flowGroup = normalizeDimensionReference(
         source.flowGroup,
         dimensions,
@@ -2535,6 +2639,105 @@ const scope = { crypto: globalThis.crypto };
     });
   }
 
+  /*
+   * A new round of a plan: fresh IDs for the plan, its records and its views,
+   * progress back at 0 and the baseline left behind. Its own dated records
+   * move by whole days so the earliest activity or milestone starts on
+   * `startsOn`, keeping clock times; incoming records keep the other plan's
+   * dates. Assignees, dependencies, values and views stay.
+   */
+  function duplicateProject(value, options) {
+    const source = normalizeProject(value);
+    const settings = requireRecord(options, 'options');
+    const projectId = uuidValue(settings.projectId, 'options.projectId');
+    if (projectId === source.manifest.projectId)
+      invalid('options.projectId', 'must differ from the source');
+    const name = stringValue(settings.name, 'options.name', 100, true);
+    const startsOn = dateValue(settings.startsOn, 'options.startsOn');
+    const dayOf = (text) => Date.parse(`${text.slice(0, 10)}T00:00:00Z`) / DAY;
+    const own = source.items.filter((record) => !record.source);
+    const first = own
+      .filter((record) => kindOf(record) !== 'period' && record.start !== undefined)
+      .map((record) => record.start)
+      .sort()[0];
+    const days = first === undefined ? 0 : dayOf(startsOn) - dayOf(first);
+    const move = (text) =>
+      new Date((dayOf(text) + days) * DAY).toISOString().slice(0, 10) + text.slice(10);
+    const year = source.manifest.year;
+    const newYear =
+      first === undefined
+        ? year
+        : year + Number(move(first).slice(0, 4)) - Number(first.slice(0, 4));
+    const ids = new Map(source.items.map((record) => [record.id, uuid()]));
+    const items = source.items.map((record) => {
+      const copy = { ...record, id: ids.get(record.id), projectId };
+      if (record.dependsOn) copy.dependsOn = record.dependsOn.map((id) => ids.get(id));
+      if (record.startAfter)
+        copy.startAfter = Object.fromEntries(
+          Object.entries(record.startAfter).map(([id, share]) => [ids.get(id), share]),
+        );
+      if (record.source) return copy;
+      if (copy.progress !== undefined) copy.progress = 0;
+      if (copy.start !== undefined) copy.start = move(copy.start);
+      if (copy.end !== undefined) copy.end = move(copy.end);
+      return copy;
+    });
+    const sharedViews = source.sharedViews.map((view) => {
+      // A view over the whole year keeps showing the whole (new) year.
+      const whole = view.timelineStart === `${year}-01-01` && view.timelineEnd === `${year}-12-31`;
+      const copy = {
+        ...view,
+        id: uuid(),
+        projectId,
+        ...(whole
+          ? { timelineStart: `${newYear}-01-01`, timelineEnd: `${newYear}-12-31` }
+          : { timelineStart: move(view.timelineStart), timelineEnd: move(view.timelineEnd) }),
+      };
+      if (view.timelineFrameStart !== undefined)
+        Object.assign(copy, {
+          timelineFrameStart: move(view.timelineFrameStart),
+          timelineFrameEnd: move(view.timelineFrameEnd),
+        });
+      return copy;
+    });
+    const manifest = { ...source.manifest, projectId, name, year: newYear };
+    delete manifest.baseline;
+    delete manifest.shareLinkCreatedAt;
+    return normalizeProject({ manifest, items, sharedViews });
+  }
+
+  /** The earliest day of a project's own dated activities and milestones, or ''. */
+  function firstDay(value) {
+    const own = normalizeProject(value).items.filter((record) => !record.source);
+    return (
+      own
+        .filter((record) => kindOf(record) !== 'period' && record.start !== undefined)
+        .map((record) => record.start.slice(0, 10))
+        .sort()[0] || ''
+    );
+  }
+
+  /**
+   * The day a new round starts one period after `day`: a day, a week, a month
+   * (same day of month, clamped to its end) or a year (29 Feb becomes 28 Feb).
+   */
+  function nextRoundStart(day, period) {
+    const date = dateValue(day, 'day');
+    const [y, m, d] = date.split('-').map(Number);
+    if (period === 'day' || period === 'week') {
+      const moved = Date.parse(`${date}T00:00:00Z`) + (period === 'day' ? 1 : 7) * DAY;
+      return new Date(moved).toISOString().slice(0, 10);
+    }
+    if (period !== 'month' && period !== 'year')
+      invalid('period', 'must be day, week, month or year');
+    const months = y * 12 + (m - 1) + (period === 'month' ? 1 : 12);
+    const year = Math.floor(months / 12);
+    const month = (months % 12) + 1;
+    const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const pad = (n, size) => String(n).padStart(size, '0');
+    return `${pad(year, 4)}-${pad(month, 2)}-${pad(Math.min(d, last), 2)}`;
+  }
+
   /** JSON encode a normalized complete project. */
   function serializeProject(project) {
     return JSON.stringify(normalizeProject(project));
@@ -2892,6 +3095,9 @@ const scope = { crypto: globalThis.crypto };
     withoutPlanLinks,
     progressAxis: PROGRESS_AXIS,
     progressFilter: PROGRESS_FILTER,
+    statusAxis: STATUS_AXIS,
+    statusFilter: STATUS_FILTER,
+    statusValues: STATUS_VALUES,
     followUpColor: FOLLOW_UP_COLOR,
     enumValues: ENUM_VALUES,
     renamedViewValues: RENAMED_VIEW_VALUES,
@@ -2908,9 +3114,11 @@ const scope = { crypto: globalThis.crypto };
     recordKind,
     commandKind,
     startThreshold,
+    workStatus,
     completionBlockers,
     completionDecision,
     recordCompletion,
+    recordStart,
     timeScale,
     isClock,
     holdsLocalTimes,
@@ -2937,6 +3145,9 @@ const scope = { crypto: globalThis.crypto };
     duplicateRefs,
     normalizeProject,
     copyAsNewProject,
+    duplicateProject,
+    firstDay,
+    nextRoundStart,
     activityMatcher,
     filterSelection,
     filterValue,
@@ -3291,6 +3502,9 @@ const scope = { crypto: globalThis.crypto };
         'graph',
       ],
       dashboard: ['dashboard', 'kpi', 'kpis', 'översikt', 'nøkkeltal', 'nyckeltal', 'kennzahlen'],
+      wheel: ['wheel', 'year-wheel', 'circle', 'årshjul', 'hjul', 'jahresrad', 'vuosikello'],
+      agenda: ['agenda', 'schedule', 'programme', 'program', 'tagesordnung'],
+      calendar: ['calendar', 'week', 'day', 'kalender', 'vecka', 'woche', 'calendrier'],
     }).flatMap(([view, names]) => names.map((name) => [name, view])),
   );
 
@@ -3817,7 +4031,16 @@ const scope = { crypto: globalThis.crypto };
           }
         if (
           typeof view.view === 'string' &&
-          !['grid', 'timeline', 'list', 'flow', 'dashboard'].includes(view.view)
+          ![
+            'grid',
+            'timeline',
+            'list',
+            'flow',
+            'dashboard',
+            'wheel',
+            'agenda',
+            'calendar',
+          ].includes(view.view)
         ) {
           const mode = VIEW_NAMES.get(view.view.trim().toLocaleLowerCase('en'));
           note(
@@ -3996,6 +4219,9 @@ const scope = { crypto: globalThis.crypto };
     list: 'list',
     flow: 'flow',
     dashboard: 'dashboard',
+    wheel: 'wheel',
+    agenda: 'agenda',
+    calendar: 'calendar',
   };
   const VIEW_AXES = {
     rows: 'row',
@@ -4644,6 +4870,9 @@ const scope = { crypto: globalThis.crypto };
         list: 'list',
         flow: 'flow',
         dashboard: 'dashboard',
+        wheel: 'wheel',
+        agenda: 'agenda',
+        calendar: 'calendar',
       }[view.view ?? 'grid'];
       const settings = [mode];
       if (view.showCostSummary) settings.push('costs');
@@ -5087,8 +5316,11 @@ const scope = { crypto: globalThis.crypto };
     const listColumnKeys = new Set(model.listColumnKeys);
     /* Pack a normalized project into plain JSON values without IDs. */
     const progressSteps = model.progressFilter.options.map((step) => step.id);
+    const statusSteps = model.statusFilter.options.map((step) => step.id);
     const builtInColorOrAxis = (key, value) =>
-      value === model.progressAxis || (key === 'color' && value === model.followUpColor);
+      value === model.progressAxis ||
+      (['row', 'col'].includes(key) && value === model.statusAxis) ||
+      (key === 'color' && value === model.followUpColor);
 
     function pack(projectInput, initialView) {
       const project = model.normalizeProject(projectInput);
@@ -5149,12 +5381,18 @@ const scope = { crypto: globalThis.crypto };
               Object.entries(value).map(([id, choice]) => {
                 // Several values are a list of option numbers; an exclusion
                 // lists them negated.
-                // Progress keeps its key and numbers its steps.
+                // Progress and status keep their keys and number their built-in values.
                 const stored = model.filterValue(model.filterSelection(choice) || {}),
                   progress = id === model.progressAxis,
-                  number = (value) => (progress ? progressSteps.indexOf(value) + 1 : option(value));
+                  status = id === model.statusAxis,
+                  number = (value) =>
+                    progress
+                      ? progressSteps.indexOf(value) + 1
+                      : status
+                        ? statusSteps.indexOf(value) + 1
+                        : option(value);
                 return [
-                  progress ? id : dimensionIndex.get(id),
+                  progress || status ? id : dimensionIndex.get(id),
                   typeof stored === 'string'
                     ? number(stored)
                     : stored.values.map((value) =>
@@ -5450,7 +5688,9 @@ const scope = { crypto: globalThis.crypto };
                 const dimension =
                   index === model.progressAxis
                     ? model.progressFilter
-                    : at(dimensions, Number(index));
+                    : index === model.statusAxis
+                      ? model.statusFilter
+                      : at(dimensions, Number(index));
                 if (!Array.isArray(choice)) return [dimension.id, option(dimension, choice)];
                 const exclude = choice.length > 0 && integer(choice[0]) < 0;
                 if (!choice.length || choice.some((number) => integer(number) < 0 !== exclude))
@@ -5761,7 +6001,9 @@ const scope = { crypto: globalThis.crypto };
       const source = model.normalizeProject(projectInput);
       const chosen = source.sharedViews.find((view) => view.id === viewId);
       if (!chosen) return null;
-      const shown = model.activityMatcher(chosen, source.manifest.dimensions, locale);
+      const shown = model.activityMatcher(chosen, source.manifest.dimensions, locale, {
+        project: source,
+      });
       const { project } = reduce(source, null, {
         visibleItemIds: model
           .records(source, 'activity')
@@ -6179,7 +6421,16 @@ const scope = { crypto: globalThis.crypto };
   const SCHEMA = 'https://tidigar.com/agents/schema/plan-v1.json';
   const COLORS = ['4f7cff', '16a34a', 'f59e0b', '8a52c1', '0891b2', 'dc5f5f', '64748b', 'db2777'];
   const PERIOD_COLOR = '9aa7b5';
-  const VIEW_TYPES = ['timeline', 'grid', 'list', 'flow', 'dashboard'];
+  const VIEW_TYPES = [
+    'timeline',
+    'grid',
+    'list',
+    'flow',
+    'dashboard',
+    'wheel',
+    'agenda',
+    'calendar',
+  ];
   // Plan view keys and the link's view fields they set; the dimension
   // references hold a dimension's name in the plan and its index in a link.
   const VIEW_FIELDS = {
