@@ -918,7 +918,7 @@ const scope = { crypto: globalThis.crypto };
     function hasTrackingList(project) {
       return project.sharedViews.some(
         (view) =>
-          view.view === 'list' &&
+          (view.view === 'list' || view.view === 'run') &&
           view.listColumns.some((key) => TRACKING_LIST_COLUMNS.includes(key)),
       );
     }
@@ -928,7 +928,7 @@ const scope = { crypto: globalThis.crypto };
         ? view.timelineShowBaseline
           ? ['baselineDates']
           : []
-        : view?.view === 'list'
+        : view?.view === 'list' || view?.view === 'run'
           ? Array.from(
               new Set(
                 (view.listColumns || []).flatMap((key) => SCREEN_TRACKING_COLUMNS[key] || []),
@@ -1471,6 +1471,7 @@ const scope = { crypto: globalThis.crypto };
     'wheel',
     'agenda',
     'calendar',
+    'run',
   ]);
   const RESOLUTIONS = new Set(['year', 'quarter', 'month', 'week']);
   const TEXT_MODES = new Set(['hide', 'beside', 'run-past', 'fit', 'under']);
@@ -2237,6 +2238,19 @@ const scope = { crypto: globalThis.crypto };
     'estimatedCostMinor',
     ...TRACKING_LIST_COLUMNS,
   ]);
+  // A Run sheet's columns in order: the check box, Status, the planned and
+  // baseline times and the start variance. It sorts by Start.
+  const RUN_SHEET_COLUMNS = Object.freeze([
+    'progress',
+    'title',
+    'status',
+    'start',
+    'baselineStart',
+    'currentStartVariance',
+    'end',
+    'baselineFinish',
+  ]);
+  const isListView = (view) => view === 'list' || view === 'run';
 
   function normalizeViews(value, contextInput, registry = makeIdRegistry()) {
     const context = contextFrom(contextInput);
@@ -2257,7 +2271,7 @@ const scope = { crypto: globalThis.crypto };
       if (!VIEWS.has(mode))
         invalid(
           `${path}.view`,
-          'must be grid, timeline, list, flow, dashboard, wheel, agenda, or calendar',
+          'must be grid, timeline, list, flow, dashboard, wheel, agenda, calendar, or run',
         );
       const rowAxis = normalizeAxisReference(source.row, dimensions, `${path}.row`, true);
       const col = normalizeAxisReference(source.col, dimensions, `${path}.col`, true);
@@ -2460,6 +2474,15 @@ const scope = { crypto: globalThis.crypto };
           `${path}.listSortDescending`,
           false,
         ),
+        // A Run sheet always has its own columns, sorted by Start.
+        ...(mode === 'run'
+          ? {
+              listColumns: RUN_SHEET_COLUMNS.slice(),
+              listColumnOrder: RUN_SHEET_COLUMNS.slice(),
+              listSort: 'start',
+              listSortDescending: false,
+            }
+          : {}),
       };
     });
   }
@@ -3131,6 +3154,8 @@ const scope = { crypto: globalThis.crypto };
     scheduledFinish,
     timelineTracking,
     listColumnKeys: LIST_COLUMN_KEYS,
+    runSheetColumns: RUN_SHEET_COLUMNS,
+    isListView,
     hasTrackingList,
     trackingListColumns: TRACKING_LIST_COLUMNS,
     screenTrackingColumns: SCREEN_TRACKING_COLUMNS,
@@ -3505,6 +3530,7 @@ const scope = { crypto: globalThis.crypto };
       wheel: ['wheel', 'year-wheel', 'circle', 'årshjul', 'hjul', 'jahresrad', 'vuosikello'],
       agenda: ['agenda', 'schedule', 'programme', 'program', 'tagesordnung'],
       calendar: ['calendar', 'week', 'day', 'kalender', 'vecka', 'woche', 'calendrier'],
+      run: ['run', 'run-sheet', 'runsheet', 'runbook', 'körschema', 'ablaufplan', 'checklist'],
     }).flatMap(([view, names]) => names.map((name) => [name, view])),
   );
 
@@ -4040,6 +4066,7 @@ const scope = { crypto: globalThis.crypto };
             'wheel',
             'agenda',
             'calendar',
+            'run',
           ].includes(view.view)
         ) {
           const mode = VIEW_NAMES.get(view.view.trim().toLocaleLowerCase('en'));
@@ -4222,6 +4249,7 @@ const scope = { crypto: globalThis.crypto };
     wheel: 'wheel',
     agenda: 'agenda',
     calendar: 'calendar',
+    run: 'run',
   };
   const VIEW_AXES = {
     rows: 'row',
@@ -4873,6 +4901,7 @@ const scope = { crypto: globalThis.crypto };
         wheel: 'wheel',
         agenda: 'agenda',
         calendar: 'calendar',
+        run: 'run',
       }[view.view ?? 'grid'];
       const settings = [mode];
       if (view.showCostSummary) settings.push('costs');
@@ -6013,8 +6042,9 @@ const scope = { crypto: globalThis.crypto };
       });
       const view = { ...chosen, filters: {}, query: '' };
       const used = new Set([...DIMENSION_FIELDS].map((key) => view[key]).filter(Boolean));
-      if (view.view === 'list') for (const column of view.listColumns) used.add(column);
-      if (view.view === 'list' && view.listSort) used.add(view.listSort);
+      const list = view.view === 'list' || view.view === 'run';
+      if (list) for (const column of view.listColumns) used.add(column);
+      if (list && view.listSort) used.add(view.listSort);
       project.manifest.dimensions = project.manifest.dimensions.filter((dimension) =>
         used.has(dimension.id),
       );
@@ -6028,7 +6058,7 @@ const scope = { crypto: globalThis.crypto };
           ? model.screenTrackingFields(view).filter((key) => tracking.includes(key))
           : [],
       );
-      const trackList = view.view === 'list' && allowed.size > 0 && project.manifest.baseline;
+      const trackList = list && allowed.size > 0 && project.manifest.baseline;
       const columns = model.screenTrackingColumns;
       const publicColumn = (key) =>
         Object.hasOwn(columns, key)
@@ -6430,6 +6460,7 @@ const scope = { crypto: globalThis.crypto };
     'wheel',
     'agenda',
     'calendar',
+    'run',
   ];
   // Plan view keys and the link's view fields they set; the dimension
   // references hold a dimension's name in the plan and its index in a link.
