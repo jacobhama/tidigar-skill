@@ -23,7 +23,7 @@ Create links directly with the guide below; no scripts are required. For optiona
   tools are missing. Return the stored plan's `url`, not a separate copy.
 
 - **Work a ticket in a stored plan:** find and inspect it with `tidigar_work`,
-  claim and update progress with `tidigar_edit_plan`, and leave the result,
+  claim and update progress with `tidigar_save_plan`, and leave the result,
   checks and commit link with `tidigar_comment`. Set progress to 100 when done
   and dependencies permit it. [Ticket workflow](references/stored-plans.md#tickets-and-comments).
 

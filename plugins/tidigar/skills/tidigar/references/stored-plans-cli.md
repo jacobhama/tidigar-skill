@@ -101,6 +101,15 @@ All modes use the same JSON and errors as the [public API](https://tidigar.com/a
   Exit 4: no such plan. Exit 5 with `plan_exists`: it already exists; `--new-id` saves a copy if the
   user wants one. Exit 6: too large.
 
+### Stored inventories
+
+Find an inventory with `tidigar inventories list --query NAME`, then use
+`tidigar inventories get ID` to read its devices and revision. Create one
+with `tidigar inventories create --name NAME`. Use
+`tidigar inventories edit ID --revision N --input FILE` for device edits in
+`add.devices`, `update.devices` or `remove.devices`. Add `--dry-run` to preview
+an edit. After a stale revision, read the inventory again before editing.
+
 ### Stored plans over HTTP
 
 The token stays in the environment, never in a command, output or the chat. `TIDIGAR_SERVER` names a

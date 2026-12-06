@@ -13,9 +13,10 @@ or a separate copy before writing.
 ## Connect through remote MCP
 
 1. Discover the Tidigar tools available in the assistant's host, including tools
-   that the host loads on demand. Call `tidigar_list_plans` with no arguments to
-   inspect `server`, `organization`, `scope`, `role`, `writable` and existing
-   plans. Proceed with a write only when `writable` is true; otherwise follow
+   that the host loads on demand. Call `tidigar_status` to inspect `server`,
+   `organization`, `scope`, `role` and `writable`, and `tidigar_list` to find
+   existing plans, projects, people, system maps, org models or Transformations.
+   Proceed with a write only when `writable` is true; otherwise follow
    the access-failure guidance below. Do not infer authorization from a plan URL.
 2. If no Tidigar connection exists, use the host's connector setup flow when it
    supports connecting during the conversation. Otherwise guide the user to add
@@ -29,7 +30,7 @@ or a separate copy before writing.
    write**. Request writing only when the task changes stored data. Consent must
    come from the user, never from the agent acting on their behalf.
 4. After authorization completes, discover the tools again and call
-   `tidigar_list_plans`. Call `tidigar_guide` any time you want the full domain
+   `tidigar_status`. Call `tidigar_guide` any time you want the full domain
    model or step-by-step workflow recipes.
 
 The host keeps access and refresh tokens outside the conversation. Never ask
@@ -40,20 +41,20 @@ credentials use the [CLI and HTTP reference](https://tidigar.com/agents/stored-p
 ## Create and edit plans
 
 - **Start with a shell (recommended for screenshots, voice, and new plans):**
-  call `tidigar_create_plan` with `{ plan: { name, dimensions?, workDays? } }`
+  call `tidigar_save_plan` with `{ name }` or `{ plan: { name, dimensions?, workDays? } }`
   to get the plan `id`, `revision` and live `url` immediately.
-- **Populate and edit incrementally:** call `tidigar_edit_plan` with `id` and
+- **Populate and edit incrementally:** call `tidigar_save_plan` with `id` and
   only the dimensions, activities, milestones, periods, dependencies (by `key`,
   `title`, `ref` or ID) or view settings you want to add, update or remove.
   Soft issues (such as a successor starting on the same day its predecessor ends
   or non-25% progress values) are adjusted automatically and returned in
   `adjustments`; dependency cycles and unknown references are rejected.
-- **Read a plan:** call `tidigar_get_plan` with `id`. By default it returns a
+- **Read a plan:** call `tidigar_get` with `{ kind: "plan", id }`. By default it returns a
   compact, human-readable plan view (`format: "readable"`). Pass `format: "raw"`
   only if you need the canonical `tidigar-project` JSON.
 - **Delete or restore:** confirm by plan name first, then call
   `tidigar_delete_plan` with `action: "delete"`, `id` and `revision` (moves to
-  30-day trash). List trash with `tidigar_list_plans({ includeTrash: true })`
+  30-day trash). List trash with `tidigar_list({ kind: "plans", includeTrash: true })`
   and recover with `tidigar_delete_plan({ action: "restore", id })`.
 
 ## Baselines and status reports
@@ -71,7 +72,7 @@ are optional on creation.
    Markdown description, comments, history and completion blockers). You may
    omit `id` on `"get"` to look up a ticket by `ref` across accessible plans; if
    multiple plans match, `ambiguous_activity` lists all `candidates`.
-2. Claim, assign, update progress or complete work with `tidigar_edit_plan`
+2. Claim, assign, update progress or complete work with `tidigar_save_plan`
    (`update: [{ target, claim?, takeOver?, assignee?, progress?, ... }]`).
    Never set `takeOver: true` unless the user explicitly asks.
 3. Post Markdown result comments and `@mentions` with `tidigar_comment`
@@ -104,12 +105,21 @@ The tool schemas supplied by the server define field types and limits.
 | Tool | Arguments |
 | --- | --- |
 | `tidigar_guide` | `topic?` |
-| `tidigar_list_plans` | `includeTrash?` |
-| `tidigar_get_plan` | `id`, `format?` |
-| `tidigar_create_plan` | `plan?`, `project?`, `newId?` |
-| `tidigar_edit_plan` | `id`, `revision?`, `name?`, `description?`, `workDays?`, `costCurrency?`, `costUnit?`, `dimensions?`, `add?`, `update?`, `remove?`, `view?` |
+| `tidigar_status` | *(none)* |
+| `tidigar_list` | `kind`, `query?`, `projectId?`, `cursor?`, `limit?`, `includeTrash?` |
+| `tidigar_get` | `kind`, `id`, `format?`, `focus?`, `systemMapId?`, `stepId?`, `date?`, `compareToStepId?` |
+| `tidigar_save_plan` | `id?`, `plan?`, `project?`, `projectId?`, `newId?`, `revision?`, `name?`, `description?`, `workDays?`, `costCurrency?`, `costUnit?`, `dimensions?`, `add?`, `update?`, `remove?`, `view?` |
 | `tidigar_delete_plan` | `action`, `id`, `revision?` |
 | `tidigar_baseline` | `action`, `id`, `revision`, `name?`, `baselineId?`, `capturedAt?` |
 | `tidigar_share` | `kind`, `action?`, `id?`, `plan?`, `view?`, `screen?`, `name?`, `story?`, `joinCode?` |
 | `tidigar_work` | `action`, `id?`, `target?`, `ref?`, `prefix?`, `progress?`, `dated?`, `from?`, `through?`, `dimension?`, `value?`, `assignee?`, `unassigned?` |
 | `tidigar_comment` | `action`, `id`, `activity`, `body?`, `before?` |
+| `tidigar_save_system_map` | `id?`, `revision?`, `name?`, `projectId?`, `add?`, `update?`, `remove?`, `dryRun?` |
+| `tidigar_save_inventory` | `id?`, `revision?`, `name?`, `projectId?`, `add?`, `update?`, `remove?`, `dryRun?` |
+| `tidigar_save_org_model` | `id?`, `revision?`, `name?`, `projectId?`, `add?`, `update?`, `remove?`, `dryRun?` |
+| `tidigar_save_transformation` | `id?`, `revision?`, `name?`, `teamId?`, `mapId?`, `planIds?`, `steps?`, `changes?`, `removeChanges?`, `dryRun?` |
+
+Use `tidigar_list` with `kind: "inventories"` to find an inventory and
+`tidigar_get` with `kind: "inventory"` to read its revision and devices.
+`tidigar_guide` with `topic: "inventories"` shows how to register a device and
+edit its details at that revision.
