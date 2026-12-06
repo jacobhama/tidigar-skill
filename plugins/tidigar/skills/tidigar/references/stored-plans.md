@@ -114,12 +114,12 @@ The tool schemas supplied by the server define field types and limits.
 | `tidigar_share` | `kind`, `action?`, `id?`, `plan?`, `view?`, `screen?`, `name?`, `story?`, `joinCode?` |
 | `tidigar_work` | `action`, `id?`, `target?`, `ref?`, `prefix?`, `progress?`, `dated?`, `from?`, `through?`, `dimension?`, `value?`, `assignee?`, `unassigned?` |
 | `tidigar_comment` | `action`, `id`, `activity`, `body?`, `before?` |
-| `tidigar_save_system_map` | `id?`, `revision?`, `name?`, `projectId?`, `add?`, `update?`, `remove?`, `dryRun?` |
-| `tidigar_save_inventory` | `id?`, `revision?`, `name?`, `projectId?`, `add?`, `update?`, `remove?`, `dryRun?` |
-| `tidigar_save_org_model` | `id?`, `revision?`, `name?`, `projectId?`, `add?`, `update?`, `remove?`, `dryRun?` |
+| `tidigar_save_document` | `kind?`, `id?`, `revision?`, `name?`, `projectId?`, `add?`, `update?`, `remove?`, `dryRun?` |
 | `tidigar_save_transformation` | `id?`, `revision?`, `name?`, `teamId?`, `mapId?`, `planIds?`, `steps?`, `changes?`, `removeChanges?`, `dryRun?` |
 
-Use `tidigar_list` with `kind: "inventories"` to find an inventory and
-`tidigar_get` with `kind: "inventory"` to read its revision and devices.
-`tidigar_guide` with `topic: "inventories"` shows how to register a device and
-edit its details at that revision.
+Teams, system maps and inventories are documents of a kind: `team`,
+`system-map` or `inventory`. Use `tidigar_list` with that kind (or
+`documents` for every kind) to find one and `tidigar_get` to read its
+revision. `tidigar_save_document` creates one when given `kind` and `name`,
+and edits one at the revision read. `tidigar_guide` with `topic: "inventories"`
+shows how to register a device and edit its details at that revision.
