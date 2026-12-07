@@ -15,7 +15,7 @@ or a separate copy before writing.
 1. Discover the Tidigar tools available in the assistant's host, including tools
    that the host loads on demand. Call `tidigar_status` to inspect `server`,
    `organization`, `scope`, `role` and `writable`, and `tidigar_list` to find
-   existing plans, projects, people, system maps, org models or Transformations.
+   existing plans, projects, people, teams, system maps, inventories or Transformations.
    Proceed with a write only when `writable` is true; otherwise follow
    the access-failure guidance below. Do not infer authorization from a plan URL.
 2. If no Tidigar connection exists, use the host's connector setup flow when it
@@ -77,6 +77,28 @@ are optional on creation.
    Never set `takeOver: true` unless the user explicitly asks.
 3. Post Markdown result comments and `@mentions` with `tidigar_comment`
    (`action: "add"` or `"list"`).
+
+## Device inventories
+
+Use these steps for an inventory stored in the connected Cloud or Server
+organisation.
+
+1. Find the inventory with `tidigar_list` using `kind: "inventory"` and the
+   name as `query`. Read it with `tidigar_get` using that kind and its ID.
+2. For a warranty report, read `document.nodes` and compare each device's
+   `warrantyEnd` with the requested date range. Include the device name,
+   `assetTag` if present and the date. If an end date is missing, report
+   it as unknown.
+3. To add or edit devices, use `tidigar_save_document` with `add.devices` or
+   `update.devices`. Identify an existing device by its ID from the read,
+   especially when names repeat. Use the revision you read. Pass
+   `dryRun: true` to preview a change before applying it. If the revision is
+   stale, read again and check the requested change against the latest record.
+   Use Tidigar's device card to set the person and systems.
+
+Call `tidigar_guide` with `topic: "inventories"` for field and tool examples.
+See [Device inventories](https://tidigar.com/guides/device-inventory#use-mcp)
+for the browser workflow.
 
 ## Sharing, Christmas tree cards and screens
 
