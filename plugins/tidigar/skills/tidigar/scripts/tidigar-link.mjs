@@ -1495,6 +1495,7 @@ const scope = { crypto: globalThis.crypto };
         }
         function copyForCalendar(project) {
           const copy = withoutPlanLinks(project);
+          for (const item of copy.items) delete item.resources;
           stripTracking(copy, copy.sharedViews);
           for (const view of copy.sharedViews) if (view.color === FOLLOW_UP_COLOR) view.color = "";
           return copy;
@@ -1740,6 +1741,10 @@ const scope = { crypto: globalThis.crypto };
       var MAX_ITEMS = 1e4;
       var FORMAT_VERSION = 2;
       var MAX_REF_LENGTH = 32;
+      var MAX_RESOURCES = 50;
+      var MAX_RESOURCE_NAME = 200;
+      var MAX_RESOURCE_ID = 100;
+      var RESOURCE_KINDS = Object.freeze(["person", "item"]);
       var REF_PREFIX_PATTERN = /^[A-Z][A-Z0-9]{0,9}$/;
       function invalid(path, message) {
         throw new TypeError(`Invalid ${path}${message ? `: ${message}` : ""}`);
@@ -2052,6 +2057,37 @@ const scope = { crypto: globalThis.crypto };
           ...refPrefix ? { refPrefix } : {}
         };
       }
+      function resourceKey(resource) {
+        return `${resource.kind}:${resource.id ? `id:${resource.id}` : `name:${resource.name}`}`;
+      }
+      function validResources(value) {
+        try {
+          return Array.isArray(value) && (resourcesValue(value, "resources") || []).length === value.length;
+        } catch {
+          return false;
+        }
+      }
+      function resourcesValue(value, path) {
+        if (value === void 0) return null;
+        const list = requireArray(value, path, MAX_RESOURCES);
+        const seen = /* @__PURE__ */ new Set();
+        const result = list.map((entry, index) => {
+          const where = `${path}[${index}]`;
+          const source = requireRecord(entry, where);
+          for (const key2 of Object.keys(source))
+            if (!["kind", "id", "name"].includes(key2))
+              invalid(`${where}.${key2}`, "is not a resource field");
+          if (!RESOURCE_KINDS.includes(source.kind)) invalid(`${where}.kind`, "must be person or item");
+          const name = stringValue(source.name, `${where}.name`, MAX_RESOURCE_NAME, true);
+          const id = source.id === void 0 ? "" : stringValue(source.id, `${where}.id`, MAX_RESOURCE_ID, true);
+          const resource = { kind: source.kind, ...id ? { id } : {}, name };
+          const key = resourceKey(resource);
+          if (seen.has(key)) invalid(where, "duplicate resource");
+          seen.add(key);
+          return resource;
+        });
+        return result.length ? result : null;
+      }
       function normalizeValues(value, context, path) {
         if (value === void 0 || value === null) return {};
         if (!isRecord(value)) invalid(path, "expected an object");
@@ -2100,7 +2136,8 @@ const scope = { crypto: globalThis.crypto };
         const common = {
           ...own,
           dependsOn: [...record.dependsOn || []],
-          ...record.assignee ? { assignee: record.assignee } : {}
+          ...record.assignee ? { assignee: record.assignee } : {},
+          ...record.resources?.length ? { resources: record.resources.map((resource) => ({ ...resource })) } : {}
         };
         if (from === "period") return { ...common, progress: 0, start: record.start, end: record.end };
         if (type === "milestone")
@@ -2131,7 +2168,14 @@ const scope = { crypto: globalThis.crypto };
       var FOREIGN_FIELDS = Object.freeze({
         activity: Object.freeze(["fixed", "source"]),
         milestone: Object.freeze(["end", "startAfter", "estimatedCostMinor"]),
-        period: Object.freeze(["progress", "startAfter", "assignee", "fixed", "estimatedCostMinor"])
+        period: Object.freeze([
+          "progress",
+          "startAfter",
+          "assignee",
+          "resources",
+          "fixed",
+          "estimatedCostMinor"
+        ])
       });
       function normalizeActivity(source, path, base) {
         const progress = source.progress === void 0 ? 0 : source.progress;
@@ -2150,6 +2194,7 @@ const scope = { crypto: globalThis.crypto };
         if (estimatedCostMinor !== void 0 && !validEstimatedCost(estimatedCostMinor))
           invalid(`${path}.estimatedCostMinor`, "expected a non-negative amount in minor units");
         const assignee = assigneeValue(source.assignee, `${path}.assignee`);
+        const resources = resourcesValue(source.resources, `${path}.resources`);
         const record = {
           id: base.id,
           projectId: base.projectId,
@@ -2164,6 +2209,7 @@ const scope = { crypto: globalThis.crypto };
         if (Object.keys(startAfter).length) record.startAfter = startAfter;
         if (base.ref) record.ref = base.ref;
         if (assignee) record.assignee = assignee;
+        if (resources) record.resources = resources;
         return record;
       }
       function normalizeMilestone(source, path, base) {
@@ -2175,6 +2221,7 @@ const scope = { crypto: globalThis.crypto };
         const origin = sourceValue(source.source, `${path}.source`, base.projectId);
         if (origin && !fixed) invalid(`${path}.source`, "needs a fixed milestone");
         const assignee = assigneeValue(source.assignee, `${path}.assignee`);
+        const resources = resourcesValue(source.resources, `${path}.resources`);
         return {
           id: base.id,
           projectId: base.projectId,
@@ -2188,7 +2235,8 @@ const scope = { crypto: globalThis.crypto };
           ...fixed ? { fixed } : {},
           ...base.ref ? { ref: base.ref } : {},
           ...origin ? { source: origin } : {},
-          ...assignee ? { assignee } : {}
+          ...assignee ? { assignee } : {},
+          ...resources ? { resources } : {}
         };
       }
       function normalizePeriod(source, path, base) {
@@ -2520,6 +2568,10 @@ const scope = { crypto: globalThis.crypto };
         validAssignee,
         withoutAssignees,
         withoutPlanLinks,
+        resourceKey,
+        validResources,
+        resourceKinds: RESOURCE_KINDS,
+        maxResources: MAX_RESOURCES,
         progressAxis: PROGRESS_AXIS,
         progressFilter: PROGRESS_FILTER,
         statusAxis: STATUS_AXIS,

@@ -88,7 +88,9 @@ organisation.
 2. For a warranty report, read `document.nodes` and compare each device's
    `warrantyEnd` with the requested date range. Include the device name,
    `assetTag` if present and the date. If an end date is missing, report
-   it as unknown.
+   it as unknown. To link to a device, use its entry in `deviceLinks` from the
+   same read. The link opens its stored record for people who can read the
+   inventory.
 3. To add or edit devices, use `tidigar_save_document` with `add.devices` or
    `update.devices`. Identify an existing device by its ID from the read,
    especially when names repeat. Use the revision you read. Pass
