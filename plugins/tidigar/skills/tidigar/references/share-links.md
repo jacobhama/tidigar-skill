@@ -82,6 +82,9 @@ a3=Install_new_unit,11-02,5,Installer+Install,a=a2+s2,50p,d=Ask_for_permits
     the currency’s minor units. Set the plan currency with `k=SEK` (also
     supports EUR, USD, GBP, NOK and DKK). Omit the field for an unestimated
     activity.
+  - **Resources** as `r=person:Per+item:Test_Hall`: `+`-separated, each a
+    kind, `person` or `item`, then a name. A link keeps only the names; a
+    reader shows them as text that links to no team or inventory. At most 50.
   - **Progress** as `0p`, `25p`, `50p`, `75p` or `100p`. An option whose
     name looks like this is written with its dimension, such as `Size:50p`.
   - `d=` carries the activity's [Markdown source](https://tidigar.com/agents/docs/file-format.md#item-activity).
@@ -97,7 +100,7 @@ p1=Autumn_break,10-26,5
 ```
 
 - A milestone has a title and a date, or `-`, then `a=` and what it waits
-  for; `f` marks an event on a set date (`fixed` accepted leniently), such as a
+  for, and optionally `r=` resources as an activity's; `f` marks an event on a set date (`fixed` accepted leniently), such as a
   decision.
 - A period is a titled band across the timeline, such as a holiday: title,
   start and days (or inclusive end date). It is time off, without work days.
@@ -174,8 +177,10 @@ groups by Phase and colors by Team.
 
 ## Opening a link
 
-Tidigar copies the roadmap into the recipient's library with new record IDs.
-Reopening the same link on a device selects that copy.
+Tidigar opens the roadmap with new record IDs. In the browser it is read-only
+until the recipient chooses **Save copy**, which adds it to their library;
+the apps add it at once. Reopening a link on a device that kept it selects
+that copy.
 
 Activities and milestones get reference keys in link order (`WL-1`, `WL-2`),
 using `r=` or a prefix derived from the plan name. The first saved view is

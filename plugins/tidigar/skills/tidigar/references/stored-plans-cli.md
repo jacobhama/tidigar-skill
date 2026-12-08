@@ -101,7 +101,7 @@ All modes use the same JSON and errors as the [public API](https://tidigar.com/a
   Exit 4: no such plan. Exit 5 with `plan_exists`: it already exists; `--new-id` saves a copy if the
   user wants one. Exit 6: too large.
 
-### Stored teams, system maps and inventories
+### Stored teams, system maps, inventories and record attachments
 
 These are documents of a kind: `team`, `system-map` or `inventory`. Find one
 with `tidigar documents list --kind KIND --query NAME`, then use
@@ -110,6 +110,16 @@ with `tidigar documents list --kind KIND --query NAME`, then use
 `tidigar documents edit ID --revision N --input FILE` for edits in `add`,
 `update` or `remove`; an inventory's are `devices`. Add `--dry-run` to preview
 an edit. After a stale revision, read the document again before editing.
+
+In Tidigar Business and Tidigar Server, customer, prospect, supplier and license
+records can hold file attachments (up to 25 MB per file, 50 per record, 5 GB per
+organisation shared with project files). List with
+`tidigar files list <document-id> <record-id>`, download to disk with
+`tidigar files download <document-id> <record-id> <file-id> --out <path>`, and
+upload with `tidigar files upload <document-id> <record-id> <path>` (requires a
+write token). Local stdio MCP (`tidigar mcp`) also streams attachments to and
+from local paths up to 25 MB; remote `/mcp` supports inline `text`/`base64`
+uploads up to 10 MB. Deleting attachments is restricted to people in the app.
 
 ### Stored plans over HTTP
 

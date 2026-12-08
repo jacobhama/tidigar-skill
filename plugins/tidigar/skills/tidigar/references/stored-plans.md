@@ -15,7 +15,8 @@ or a separate copy before writing.
 1. Discover the Tidigar tools available in the assistant's host, including tools
    that the host loads on demand. Call `tidigar_status` to inspect `server`,
    `organization`, `scope`, `role` and `writable`, and `tidigar_list` to find
-   existing plans, projects, people, teams, system maps, inventories or Transformations.
+   existing plans, projects, people, teams, system maps, inventories, suppliers,
+   licenses, customers, prospects, service catalogs or Transformations.
    Proceed with a write only when `writable` is true; otherwise follow
    the access-failure guidance below. Do not infer authorization from a plan URL.
 2. If no Tidigar connection exists, use the host's connector setup flow when it
@@ -102,6 +103,56 @@ Call `tidigar_guide` with `topic: "inventories"` for field and tool examples.
 See [Device inventories](https://tidigar.com/guides/device-inventory#use-mcp)
 for the browser workflow.
 
+## Service catalogs
+
+Use `tidigar_list` and `tidigar_get` with `kind: "service-catalog"`.
+With write access, use `add.services` or `update.services` in
+`tidigar_save_document`. Call `tidigar_guide` with `topic: "service-catalog"`
+for the record fields and examples.
+
+## Customers and prospects
+
+Use these steps for a Customers or Prospects document stored in the connected
+Cloud or Server organisation.
+
+1. Find a document with `tidigar_list` using `kind: "customers"` or
+   `kind: "prospects"` and its name as `query`. Read it with `tidigar_get`
+   using that kind and its ID.
+2. Customers store `contact`, `contractEnd` (`YYYY-MM-DD`) and `yearlyValue` on
+   `document.nodes`. Prospects store five-step `progress` (`0`, `25`, `50`,
+   `75` or `100`), `contact`, `estimatedValue` and `expectedClose`.
+3. To add or edit records, use `tidigar_save_document` with `add.customers` /
+   `update.customers` or `add.prospects` / `update.prospects`, identifying
+   existing records by ID and passing the revision you read (`dryRun: true`
+   to preview). New industry, owner or team values are created on their
+   matching dimension when named.
+4. Call `tidigar_guide` with `topic: "customers"` or `topic: "prospects"` for
+   field details and payloads. See
+   [Customers and prospects](https://tidigar.com/guides/customers-and-prospects#use-mcp)
+   for the browser workflow.
+
+## Suppliers and licenses
+
+Use these steps for a Suppliers or Licenses document stored in the connected
+Cloud or Server organisation.
+
+1. Find a document with `tidigar_list` using `kind: "suppliers"` or
+   `kind: "licenses"` and its name as `query`. Read it with `tidigar_get`
+   using that kind and its ID.
+2. Suppliers store `contact`, `contractEnd` (`YYYY-MM-DD`), `yearlyCost` and
+   contract terms (`noticeMonths`, `renewMonths`) on `document.nodes`. Licenses store `supplier`
+   (`{ id?, name }`), `seats`, `seatsInUse`, `yearlyCost` and `renewalDate`
+   (`YYYY-MM-DD`).
+3. To add or edit records, use `tidigar_save_document` with `add.suppliers` /
+   `update.suppliers` or `add.licenses` / `update.licenses`, identifying
+   existing records by ID and passing the revision you read (`dryRun: true`
+   to preview). New category, license type, owner or team values are created on
+   their matching dimension when named.
+4. Call `tidigar_guide` with `topic: "suppliers"` or `topic: "licenses"` for
+   field details and payloads. See
+   [Suppliers and licenses](https://tidigar.com/guides/suppliers-and-licenses#use-mcp)
+   for the browser workflow.
+
 ## Sharing, Christmas tree cards and screens
 
 - For stored plans, return the plan's short `url` (`/p/<code>`).
@@ -136,14 +187,14 @@ The tool schemas supplied by the server define field types and limits.
 | `tidigar_delete_plan` | `action`, `id`, `revision?` |
 | `tidigar_baseline` | `action`, `id`, `revision`, `name?`, `baselineId?`, `capturedAt?` |
 | `tidigar_share` | `kind`, `action?`, `id?`, `plan?`, `view?`, `screen?`, `name?`, `story?`, `joinCode?` |
-| `tidigar_work` | `action`, `id?`, `target?`, `ref?`, `prefix?`, `progress?`, `dated?`, `from?`, `through?`, `dimension?`, `value?`, `assignee?`, `unassigned?` |
-| `tidigar_comment` | `action`, `id`, `activity`, `body?`, `before?` |
+| `tidigar_work` | `action`, `id?`, `documentId?`, `recordType?`, `recordId?`, `before?`, `target?`, `ref?`, `prefix?`, `progress?`, `dated?`, `from?`, `through?`, `dimension?`, `value?`, `assignee?`, `unassigned?` |
+| `tidigar_comment` | `action`, `id?`, `activity?`, `documentId?`, `recordType?`, `recordId?`, `body?`, `before?` |
+| `tidigar_files` | `action`, `documentId`, `recordId`, `fileId?`, `name?`, `contentType?`, `text?`, `base64?` |
 | `tidigar_save_document` | `kind?`, `id?`, `revision?`, `name?`, `projectId?`, `add?`, `update?`, `remove?`, `dryRun?` |
 | `tidigar_save_transformation` | `id?`, `revision?`, `name?`, `teamId?`, `mapId?`, `planIds?`, `steps?`, `changes?`, `removeChanges?`, `dryRun?` |
 
-Teams, system maps and inventories are documents of a kind: `team`,
-`system-map` or `inventory`. Use `tidigar_list` with that kind (or
-`documents` for every kind) to find one and `tidigar_get` to read its
-revision. `tidigar_save_document` creates one when given `kind` and `name`,
+Use `tidigar_list` with a document kind (for example `team`, `inventory`
+or `service-catalog`) or `documents` for every kind. Use `tidigar_get`
+to read a document and its revision. `tidigar_save_document` creates one when given `kind` and `name`,
 and edits one at the revision read. `tidigar_guide` with `topic: "inventories"`
 shows how to register a device and edit its details at that revision.

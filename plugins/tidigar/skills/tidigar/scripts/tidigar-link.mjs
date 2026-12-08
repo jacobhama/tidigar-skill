@@ -293,6 +293,8 @@ const scope = { crypto: globalThis.crypto };
       "use strict";
       var MAX_BASELINES = 20;
       var MAX_BASELINE_NAME = 100;
+      var MAX_CONTRACTS = 200;
+      var CONTRACT_ID = /^[A-Za-z0-9._-]{1,128}$/;
       var SCHEDULE_TRACKING_COLUMNS = Object.freeze([
         "baselineStart",
         "currentStart",
@@ -577,6 +579,7 @@ const scope = { crypto: globalThis.crypto };
             "capturedAt",
             "costCurrency",
             "items",
+            "contracts",
             ...nested ? [] : ["earlier"]
           ];
           if (Object.keys(source).some((key) => !allowed.includes(key)))
@@ -621,13 +624,36 @@ const scope = { crypto: globalThis.crypto };
             }
             return baselineItem({ ...item, id: rowId });
           });
+          const contracts = source.contracts === void 0 ? [] : contractRows(source.contracts, path + ".contracts", Boolean(costCurrency));
           return {
             id,
             name,
             capturedAt,
             ...costCurrency ? { costCurrency } : {},
-            items: baselineItems(items)
+            items: baselineItems(items),
+            ...contracts.length ? { contracts } : {}
           };
+        }
+        function contractRows(source, path, hasCurrency) {
+          const rows = requireArray(source, path, MAX_CONTRACTS).map((entry, index) => {
+            const where = `${path}[${index}]`;
+            const row = requireRecord(entry, where);
+            if (Object.keys(row).some((key) => !["id", "name", "costMinor"].includes(key)))
+              invalid(where, "contains unsupported fields");
+            if (typeof row.id !== "string" || !CONTRACT_ID.test(row.id))
+              invalid(where + ".id", "expected an Inventory item ID");
+            if (row.name !== void 0) stringValue(row.name, where + ".name", 200, false);
+            if (!validEstimatedCost(row.costMinor))
+              invalid(where + ".costMinor", "expected an amount in minor units");
+            return {
+              id: row.id,
+              ...row.name ? { name: row.name } : {},
+              costMinor: row.costMinor
+            };
+          });
+          if (rows.length && !hasCurrency) invalid(path, "a contract budget needs the plan currency");
+          if (new Set(rows.map(({ id }) => id)).size !== rows.length) invalid(path, "duplicate ID");
+          return rows.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
         }
         function baselineEntries(baseline) {
           if (!baseline) return [];
@@ -664,9 +690,10 @@ const scope = { crypto: globalThis.crypto };
           });
           return baselineCollection(entries, active.id);
         }
-        function captureBaseline(project, capturedAt, { id, name } = {}) {
+        function captureBaseline(project, capturedAt, { id, name, contracts } = {}) {
           const { costCurrency, projectId } = project.manifest;
           utcTimestamp(capturedAt, "capturedAt");
+          const held = contracts?.length ? contractRows(contracts, "contracts", Boolean(costCurrency)) : [];
           return {
             id: id === void 0 ? derivedBaselineId(projectId, capturedAt) : uuidValue(id, "id"),
             name: name === void 0 ? defaultBaselineName(capturedAt) : stringValue(name, "name", MAX_BASELINE_NAME, true),
@@ -678,11 +705,42 @@ const scope = { crypto: globalThis.crypto };
                 progress: item.progress ?? 0,
                 values: item.values ?? {}
               }))
+            ),
+            ...held.length ? { contracts: held } : {}
+          };
+        }
+        function compareContracts(baselineContracts, current) {
+          const budgets = new Map((baselineContracts ?? []).map((row) => [row.id, row]));
+          const now = new Map((current ?? []).map((row) => [row.id, row]));
+          const rows = [.../* @__PURE__ */ new Set([...now.keys(), ...budgets.keys()])].map((id) => {
+            const budget = budgets.get(id);
+            const live = now.get(id);
+            const budgetMinor = budget ? budget.costMinor : null;
+            const costMinor = live && validEstimatedCost(live.costMinor) ? live.costMinor : null;
+            return {
+              id,
+              name: live?.name ?? budget?.name ?? id,
+              scope: !budget ? "added" : !live ? "removed" : "retained",
+              budgetMinor,
+              costMinor,
+              varianceMinor: budget && live && costMinor !== null ? costMinor - budgetMinor : null
+            };
+          });
+          return {
+            rows,
+            budget: summarizeTrackingCosts(
+              rows.filter((row) => row.scope !== "added").map((row) => row.budgetMinor)
+            ),
+            current: summarizeTrackingCosts(
+              rows.filter((row) => row.scope !== "removed").map((row) => row.costMinor)
+            ),
+            variance: summarizeTrackingCosts(
+              rows.filter((row) => row.scope === "retained").map((row) => row.varianceMinor)
             )
           };
         }
         const hasPlanCosts = (project) => project.items.some((item) => item.estimatedCostMinor !== void 0) || baselineEntries(project.manifest.baseline).some(
-          (entry) => entry.items.some((item) => item.estimatedCostMinor !== void 0)
+          (entry) => entry.items.some((item) => item.estimatedCostMinor !== void 0) || Boolean(entry.contracts?.length)
         );
         function hasTrackingList(project) {
           return project.sharedViews.some(
@@ -723,6 +781,7 @@ const scope = { crypto: globalThis.crypto };
           latestBaseline,
           normalizeBaseline,
           captureBaseline,
+          compareContracts,
           hasPlanCosts,
           hasTrackingList,
           screenTrackingFields,
@@ -1959,6 +2018,7 @@ const scope = { crypto: globalThis.crypto };
         latestBaseline,
         normalizeBaseline,
         captureBaseline,
+        compareContracts,
         hasPlanCosts,
         hasTrackingList,
         screenTrackingFields,
@@ -2027,7 +2087,7 @@ const scope = { crypto: globalThis.crypto };
           utcTimestamp(shareLinkCreatedAt, "manifest.shareLinkCreatedAt");
         const baseline = source.baseline === void 0 ? void 0 : normalizeBaseline(source.baseline, projectId);
         if (baselineEntries(baseline).some(
-          (entry) => entry.items.some((item) => item.estimatedCostMinor !== void 0) && entry.costCurrency !== costCurrency
+          (entry) => (entry.items.some((item) => item.estimatedCostMinor !== void 0) || entry.contracts?.length) && entry.costCurrency !== costCurrency
         ))
           invalid("manifest.costCurrency", "must match the baseline budget currency");
         const dimensions = normalizeDimensions(source.dimensions, registry);
@@ -2306,7 +2366,12 @@ const scope = { crypto: globalThis.crypto };
       }
       function withoutPlanLinks(value) {
         const project = normalizeProject(value);
-        for (const item of project.items) delete item.source;
+        for (const item of project.items) {
+          delete item.source;
+          if (item.resources) item.resources = item.resources.map(({ kind, name }) => ({ kind, name }));
+        }
+        const { baseline } = project.manifest;
+        if (baseline) for (const entry of [baseline, ...baseline.earlier ?? []]) delete entry.contracts;
         return project;
       }
       function refPrefixFromName(name) {
@@ -2556,6 +2621,7 @@ const scope = { crypto: globalThis.crypto };
         costCurrencies: COST_CURRENCIES,
         validEstimatedCost,
         captureBaseline,
+        compareContracts,
         baselineEntries,
         baselineCollection,
         latestBaseline,
@@ -3162,7 +3228,8 @@ const scope = { crypto: globalThis.crypto };
               "dependsOn",
               "startAfter",
               "ref",
-              "estimatedCostMinor"
+              "estimatedCostMinor",
+              "resources"
             ]);
             const where = `activity ${label("i", index, titleOf(rawEntry))}`;
             if (!Array.isArray(entry))
@@ -3215,6 +3282,7 @@ const scope = { crypto: globalThis.crypto };
             });
             while (keptParts.length && keptParts[keptParts.length - 1] === 100) keptParts.pop();
             const ref = textOf(entry[8], where, "key", 32);
+            const resources = Array.isArray(entry[10]) && entry[10].length ? entry[10] : null;
             return [
               title,
               start,
@@ -3225,7 +3293,8 @@ const scope = { crypto: globalThis.crypto };
               kept,
               keptParts,
               ref,
-              ...entry[9] == null ? [] : [entry[9]]
+              ...entry[9] == null && !resources ? [] : [entry[9] ?? null],
+              ...resources ? [resources] : []
             ];
           });
           payload.s = rawMilestones.map((rawEntry, position) => {
@@ -3238,7 +3307,8 @@ const scope = { crypto: globalThis.crypto };
               "ref",
               "description",
               "progress",
-              "values"
+              "values",
+              "resources"
             ]);
             const where = `milestone ${label("s", position, titleOf(rawEntry))}`;
             if (!Array.isArray(entry))
@@ -3265,7 +3335,8 @@ const scope = { crypto: globalThis.crypto };
               textOf(entry[4], where, "key", 32),
               textOf(entry[5], where, "description", 12e3),
               done,
-              valuesOf(entry[7], where)
+              valuesOf(entry[7], where),
+              ...Array.isArray(entry[8]) && entry[8].length ? [entry[8]] : []
             ];
           });
           payload.p = rawPeriods.map((rawEntry, index) => {
@@ -3747,6 +3818,15 @@ const scope = { crypto: globalThis.crypto };
           }
           return day - first;
         };
+        const resourcesOf = (list, where) => list.split("+").filter((raw) => raw.trim()).flatMap((raw) => {
+          const colon = raw.indexOf(":");
+          const kind = colon < 0 ? "" : raw.slice(0, colon).trim().toLowerCase();
+          if (!["person", "item"].includes(kind) || !text(raw.slice(colon + 1)).trim()) {
+            note(where, `${JSON.stringify(raw)} is not person:name or item:name and was ignored`);
+            return [];
+          }
+          return [[kind === "item" ? 1 : 0, text(raw.slice(colon + 1))]];
+        });
         payload.i = activities.map(({ key, value }) => {
           const [title = "", start = "", span = "", ...rest] = value.split(",");
           const where = key;
@@ -3755,9 +3835,11 @@ const scope = { crypto: globalThis.crypto };
           let progress = 0;
           let description = "";
           let cost = null;
+          let resources = [];
           for (const field2 of rest) {
             if (!field2) continue;
             if (field2.startsWith("d=")) description = text(field2.slice(2));
+            else if (field2.startsWith("r=")) resources = resourcesOf(field2.slice(2), where);
             else if (field2.startsWith("c=") || field2.startsWith("cost=")) {
               const amount = field2.startsWith("c=") ? field2.slice(2) : field2.slice(5);
               if (!/^\d+$/.test(amount)) failAt(where, "cost must be an integer in minor units");
@@ -3791,21 +3873,30 @@ const scope = { crypto: globalThis.crypto };
             values,
             dependencies[0],
             dependencies[1],
-            ...cost === null ? [] : ["", cost]
+            ...cost === null && !resources.length ? [] : ["", cost],
+            ...resources.length ? [resources] : []
           ];
         });
         payload.s = milestones.map(({ key, value }) => {
           const [title = "", date = "", ...rest] = value.split(",");
           let dependsOn = [];
           let fixed = 0;
+          let resources = [];
           for (const field2 of rest) {
             if (field2 === "f" || field2 === "fixed") fixed = 1;
+            else if (field2.startsWith("r=")) resources = resourcesOf(field2.slice(2), key);
             else if (field2.startsWith("a=") || field2.startsWith("after="))
               [dependsOn] = dependenciesOf(field2.startsWith("a=") ? field2.slice(2) : field2.slice(6), key);
             else if (field2)
               note(key, `${JSON.stringify(field2)} is not a milestone field and was ignored`);
           }
-          return [text(title), date === "-" ? null : dayOf(date, key, "date") ?? 0, dependsOn, fixed];
+          return [
+            text(title),
+            date === "-" ? null : dayOf(date, key, "date") ?? 0,
+            dependsOn,
+            fixed,
+            ...resources.length ? ["", "", 0, [], resources] : []
+          ];
         });
         for (const key of ["i", "s", "p"]) if (!payload[key].length) delete payload[key];
         let classic = !fields.has("v");
@@ -3905,6 +3996,7 @@ const scope = { crypto: globalThis.crypto };
         ) : character
       ).join("");
       var name = (value) => field(value, ":=");
+      var resourcesField = (resources) => `r=${resources.map(([kind, label]) => `${kind === 1 ? "item" : "person"}:${name(label)}`).join("+")}`;
       function write(payload) {
         const year = payload.y;
         const base = Date.UTC(year, 0, 1) / DAY;
@@ -3955,7 +4047,8 @@ const scope = { crypto: globalThis.crypto };
             dependsOn = [],
             parts = [],
             ,
-            cost
+            cost,
+            resources = []
           ], index) => {
             const fields = start === null && length === null ? [field(title), "-", "-"] : [field(title), date(start), daysOf(start, length)];
             const options = values.map((choice, position) => {
@@ -3972,13 +4065,15 @@ const scope = { crypto: globalThis.crypto };
               );
             if (progress) fields.push(`${progress}p`);
             if (cost != null) fields.push(`c=${cost}`);
+            if (resources.length) fields.push(resourcesField(resources));
             if (description) fields.push(`d=${field(description)}`);
             records.push(`a${index + 1}=${fields.join(",")}`);
           }
         );
-        milestones.forEach(([title, day, dependsOn = [], fixed = 0], index) => {
+        milestones.forEach(([title, day, dependsOn = [], fixed = 0, , , , , resources = []], index) => {
           const fields = [field(title), day === null ? "-" : date(day)];
           if (fixed === 1) fields.push("f");
+          if (resources.length) fields.push(resourcesField(resources));
           if (dependsOn.length) fields.push(`a=${dependsOn.map(keyOf).join("+")}`);
           records.push(`s${index + 1}=${fields.join(",")}`);
         });
@@ -4514,6 +4609,7 @@ const scope = { crypto: globalThis.crypto };
             project
           )[0];
           const option = (id) => id ? optionIndex.get(id)[1] + 1 : 0;
+          const resourceTuples = (resources) => (resources ?? []).map(({ kind, name }) => [kind === "item" ? 1 : 0, name]);
           function packView(view) {
             const packed = {};
             for (const [key, stored] of Object.entries(view)) {
@@ -4578,9 +4674,10 @@ const scope = { crypto: globalThis.crypto };
                     item.dependsOn.map(() => 100)
                   ),
                   item.ref ?? "",
-                  item.estimatedCostMinor
+                  item.estimatedCostMinor,
+                  resourceTuples(item.resources)
                 ],
-                [null, null, null, "", 0, [], [], [], "", void 0]
+                [null, null, null, "", 0, [], [], [], "", void 0, []]
               )
             );
           if (milestones.length)
@@ -4596,9 +4693,10 @@ const scope = { crypto: globalThis.crypto };
                   milestone.progress,
                   trimZeros(
                     manifest.dimensions.map((dimension) => option(milestone.values[dimension.id]))
-                  )
+                  ),
+                  resourceTuples(milestone.resources)
                 ],
-                [null, null, [], 0, "", "", 0, []]
+                [null, null, [], 0, "", "", 0, [], []]
               )
             );
           if (periods.length)
@@ -4762,6 +4860,16 @@ const scope = { crypto: globalThis.crypto };
               ]).filter(([, id2]) => id2)
             );
           };
+          const resourcesOf = (value) => {
+            const tuples = list(value);
+            return tuples.length ? {
+              resources: tuples.map((tuple) => {
+                if (!Array.isArray(tuple) || ![0, 1].includes(tuple[0]) || typeof tuple[1] !== "string")
+                  fail("invalid", "The share link has an invalid resource.");
+                return { kind: tuple[0] === 1 ? "item" : "person", name: tuple[1] };
+              })
+            } : {};
+          };
           const objectValue = (value) => {
             if (!value || typeof value !== "object" || Array.isArray(value))
               fail("invalid", "The share link has a malformed view.");
@@ -4835,7 +4943,8 @@ const scope = { crypto: globalThis.crypto };
                   dependsOn,
                   parts,
                   ref = "",
-                  cost = null
+                  cost = null,
+                  resources
                 ] = entry;
                 const choices = list(values);
                 const predecessorIds = list(dependsOn).map((position) => at(predecessors, position));
@@ -4854,6 +4963,7 @@ const scope = { crypto: globalThis.crypto };
                   description,
                   progress,
                   ...cost === null ? {} : { estimatedCostMinor: cost },
+                  ...resourcesOf(resources),
                   ...start === null && length === null ? {} : { start: time(start), end: until(start, length) },
                   values: Object.fromEntries(
                     choices.map((choice, position) => [
@@ -4875,7 +4985,8 @@ const scope = { crypto: globalThis.crypto };
                   ref = "",
                   description = "",
                   progress = 0,
-                  values
+                  values,
+                  resources
                 ] = list(entry);
                 if (fixed !== 0 && fixed !== 1)
                   fail("invalid", "The share link has an invalid milestone.");
@@ -4887,6 +4998,7 @@ const scope = { crypto: globalThis.crypto };
                   description,
                   progress,
                   ...day === null || day === void 0 ? {} : { start: time(day) },
+                  ...resourcesOf(resources),
                   values: valuesOf(values),
                   dependsOn: dependencies(dependsOn),
                   ...fixed === 1 ? { fixed: true } : {},
@@ -5088,6 +5200,7 @@ const scope = { crypto: globalThis.crypto };
                 delete project.manifest.baseline;
               else {
                 delete snapshot2.earlier;
+                delete snapshot2.contracts;
                 delete snapshot2.id;
                 delete snapshot2.name;
                 if (!allowed.has("baselineCost")) delete snapshot2.costCurrency;
