@@ -939,10 +939,49 @@ const scope = { crypto: globalThis.crypto };
     }
   });
 
+  // src/model/text-match.js
+  var require_text_match = __commonJS({
+    "src/model/text-match.js"(exports, module) {
+      "use strict";
+      var SEPARATOR = /[^\p{L}\p{N}]+/u;
+      var UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+      var PLAIN = /^[\x20-\x7e]*$/;
+      function fold(value, locale) {
+        const text = String(value ?? "").normalize("NFC");
+        if (PLAIN.test(text)) return text.toLowerCase();
+        return Array.from(
+          text,
+          (character) => Array.from(character.normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "").toLocaleLowerCase(locale))[0] || character
+        ).join("");
+      }
+      function words(query, locale) {
+        return [...new Set(fold(query, locale).split(SEPARATOR).filter(Boolean))];
+      }
+      function position(folded, word) {
+        let index = folded.indexOf(word);
+        if (UNSPACED.test(word)) return index;
+        while (index > 0 && !SEPARATOR.test(folded[index - 1])) index = folded.indexOf(word, index + 1);
+        return index;
+      }
+      function containsWords(query, locale) {
+        const wanted = words(query, locale);
+        const raw = fold(query, locale).trim();
+        if (!raw) return () => true;
+        if (!wanted.length) return (text) => fold(text, locale).includes(raw);
+        return (text) => {
+          const folded = fold(text, locale);
+          return wanted.every((word) => folded.includes(word));
+        };
+      }
+      module.exports = Object.freeze({ fold, words, position, containsWords });
+    }
+  });
+
   // src/model/project-filters.js
   var require_project_filters = __commonJS({
     "src/model/project-filters.js"(exports, module) {
       "use strict";
+      var { containsWords } = require_text_match();
       function createFactory({
         invalid,
         isRecord,
@@ -1008,7 +1047,8 @@ const scope = { crypto: globalThis.crypto };
         }
         function activityMatcher({ filters = {}, query = "" } = {}, dimensions = [], locale, options = {}) {
           const set = Object.entries(filters || {}).map(([dimension, stored]) => [dimension, filterSelection(stored)]).filter(([, selection]) => selection);
-          const search = String(query || "").toLocaleLowerCase(locale);
+          const searching = String(query || "").trim();
+          const found = containsWords(query, locale);
           const names = dimensions.map((dimension) => [
             dimension.id,
             new Map(dimension.options.map((choice) => [choice.id, choice.name]))
@@ -1024,7 +1064,9 @@ const scope = { crypto: globalThis.crypto };
             ([dimension, { values, exclude }]) => values.includes(
               dimension === PROGRESS_AXIS ? String(item.progress ?? 0) : builtInStatus && dimension === STATUS_AXIS ? resolveStatus ? resolveStatus(item) : (item.progress ?? 0) === 100 ? "done" : (item.progress ?? 0) > 0 ? "in-progress" : "ready" : item.values?.[dimension] || ""
             ) !== exclude
-          ) && (!search || ((item.ref ? `${item.ref} ` : "") + item.title + " " + item.description + " " + names.map(([id, options2]) => options2.get(item.values?.[id]) || "").join(" ")).toLocaleLowerCase(locale).includes(search));
+          ) && (!searching || found(
+            (item.ref ? `${item.ref} ` : "") + item.title + " " + item.description + " " + names.map(([id, options2]) => options2.get(item.values?.[id]) || "").join(" ")
+          ));
         }
         return {
           filterSelection,
@@ -1055,7 +1097,8 @@ const scope = { crypto: globalThis.crypto };
         "agenda",
         "calendar",
         "run",
-        "todo"
+        "todo",
+        "resources"
       ]);
       var RESOLUTIONS = /* @__PURE__ */ new Set(["year", "quarter", "month", "week"]);
       var TEXT_MODES = /* @__PURE__ */ new Set(["hide", "beside", "run-past", "fit", "under"]);
@@ -1240,7 +1283,7 @@ const scope = { crypto: globalThis.crypto };
             const timelineDependencyArrows = source.timelineDependencyArrows === void 0 ? "grouped" : currentViewValue("timelineDependencyArrows", source.timelineDependencyArrows);
             if (!DEPENDENCY_ARROW_MODES.has(timelineDependencyArrows))
               invalid(`${path}.timelineDependencyArrows`, "has an unsupported value");
-            const presentationStyle = source.presentationStyle === void 0 ? "standard" : source.presentationStyle;
+            const presentationStyle = [void 0, "airy"].includes(source.presentationStyle) ? "standard" : source.presentationStyle;
             if (!ENUM_VALUES["view.presentationStyle"].includes(presentationStyle))
               invalid(`${path}.presentationStyle`, "has an unsupported value");
             const flowDirection = source.flowDirection === void 0 ? "auto" : source.flowDirection;
@@ -1522,103 +1565,7 @@ const scope = { crypto: globalThis.crypto };
     "src/model/project-codecs.js"(exports, module) {
       "use strict";
       function createCodecs(deps) {
-        const {
-          FOLLOW_UP_COLOR,
-          invalid,
-          hasOwn,
-          requireRecord,
-          parseJsonInput,
-          makeIdRegistry,
-          normalizeDimensions,
-          normalizeProject,
-          withoutPlanLinks,
-          stripTracking,
-          serializeManifest,
-          deserializeManifest,
-          serializeViews,
-          deserializeViews
-        } = deps;
-        const CALENDAR_METADATA_FORMAT = "tidigar-calendar-notes";
-        const CALENDAR_METADATA_VERSION = 2;
-        const CALENDAR_METADATA_SECTIONS = /* @__PURE__ */ new Set(["manifest", "view", "dimension"]);
-        function exactKeys(value, expected, path) {
-          const actual = Object.keys(value).sort();
-          const keys = expected.slice().sort();
-          if (actual.length !== keys.length || actual.some((key, index) => key !== keys[index]))
-            invalid(path, "contains unsupported fields");
-        }
-        function oneRecord(records, recordId, path) {
-          const matches = recordId ? records.filter((record) => record.id === recordId) : records;
-          if (matches.length !== 1) invalid(path, "must identify exactly one record");
-          return matches[0];
-        }
-        function copyForCalendar(project) {
-          const copy = withoutPlanLinks(project);
-          for (const item of copy.items) delete item.resources;
-          stripTracking(copy, copy.sharedViews);
-          for (const view of copy.sharedViews) if (view.color === FOLLOW_UP_COLOR) view.color = "";
-          return copy;
-        }
-        function serializeCalendarMetadata(project, section, recordId) {
-          const normalized = normalizeProject(project);
-          let payload;
-          if (section === "manifest") {
-            if (normalized.manifest.baseline)
-              invalid("manifest.baseline", "not supported in calendar plans");
-            const { dimensions: _dimensions, ...manifest } = JSON.parse(
-              serializeManifest(normalized.manifest)
-            );
-            payload = { manifest };
-          } else if (section === "view") {
-            const view = oneRecord(normalized.sharedViews, recordId, "viewId");
-            payload = { view: JSON.parse(serializeViews([view], normalized.manifest))[0] };
-          } else if (section === "dimension") {
-            payload = {
-              dimension: JSON.parse(
-                JSON.stringify(oneRecord(normalized.manifest.dimensions, recordId, "dimensionId"))
-              )
-            };
-          } else {
-            invalid("section", "must be manifest, view or dimension");
-          }
-          return JSON.stringify({
-            format: CALENDAR_METADATA_FORMAT,
-            version: CALENDAR_METADATA_VERSION,
-            section,
-            payload
-          });
-        }
-        function deserializeCalendarMetadata(value, section, contextInput) {
-          const source = requireRecord(parseJsonInput(value, "calendarMetadata"), "calendarMetadata");
-          exactKeys(source, ["format", "version", "section", "payload"], "calendarMetadata");
-          if (source.format !== CALENDAR_METADATA_FORMAT)
-            invalid("calendarMetadata.format", "unsupported");
-          if (source.version !== CALENDAR_METADATA_VERSION)
-            invalid("calendarMetadata.version", "unsupported");
-          if (!CALENDAR_METADATA_SECTIONS.has(section))
-            invalid("section", "must be manifest, view or dimension");
-          if (source.section !== section) invalid("calendarMetadata.section", "unexpected section");
-          const payload = requireRecord(source.payload, "calendarMetadata.payload");
-          exactKeys(payload, [section], "calendarMetadata.payload");
-          if (section === "manifest") {
-            const manifest = requireRecord(payload.manifest, "calendarMetadata.payload.manifest");
-            if (hasOwn(manifest, "dimensions"))
-              invalid("calendarMetadata.payload.manifest.dimensions", "belong to dimension events");
-            if (hasOwn(manifest, "baseline"))
-              invalid("calendarMetadata.payload.manifest.baseline", "not supported in calendar plans");
-            return { manifest: deserializeManifest({ ...manifest, dimensions: [] }) };
-          }
-          if (section === "dimension") {
-            const [dimension] = normalizeDimensions(
-              [payload.dimension],
-              makeIdRegistry(),
-              "calendarMetadata.payload.dimension"
-            );
-            return { dimension };
-          }
-          const views = deserializeViews(JSON.stringify([payload.view]), contextInput);
-          return { view: views[0] };
-        }
+        const { invalid, requireRecord, parseJsonInput, normalizeProject } = deps;
         function encodeFile(project) {
           return { format: "tidigar-project", project: normalizeProject(project) };
         }
@@ -1702,9 +1649,6 @@ const scope = { crypto: globalThis.crypto };
           return sanitized === OMIT ? null : sanitized;
         }
         return {
-          copyForCalendar,
-          serializeCalendarMetadata,
-          deserializeCalendarMetadata,
           encodeFile,
           decodeFile,
           encodeBackup,
@@ -1785,7 +1729,7 @@ const scope = { crypto: globalThis.crypto };
         "view.resolution": Object.freeze([...RESOLUTIONS]),
         "view.timelineScaleRows": Object.freeze([1, 2, 3]),
         "view.textMode": Object.freeze([...TEXT_MODES]),
-        "view.presentationStyle": Object.freeze(["standard", "minimal", "airy", "contrast", "terminal"]),
+        "view.presentationStyle": Object.freeze(["standard", "minimal", "contrast", "terminal"]),
         "view.timelineActivityRows": Object.freeze([...ACTIVITY_ROW_MODES]),
         "view.timelineMilestoneMode": Object.freeze([...MILESTONE_MODES]),
         "view.timelineWeekDays": Object.freeze([...WEEK_DAY_MODES]),
@@ -2111,6 +2055,7 @@ const scope = { crypto: globalThis.crypto };
           ...nightHours ? { nightHours } : {},
           ...costCurrency ? { costCurrency } : {},
           ...costUnit ? { costUnit } : {},
+          ...source.bookingId === void 0 ? {} : { bookingId: stringValue(source.bookingId, "manifest.bookingId", 200, true) },
           ...baseline ? { baseline } : {},
           ...shareLinkCreatedAt === void 0 ? {} : { shareLinkCreatedAt },
           // Only a project with reference keys carries its prefix.
@@ -2127,6 +2072,77 @@ const scope = { crypto: globalThis.crypto };
           return false;
         }
       }
+      var CLOCK_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+      var ISO_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+      function validIsoDay(value) {
+        if (typeof value !== "string" || !ISO_DAY_PATTERN.test(value)) return false;
+        const [y, m, d] = value.split("-").map(Number);
+        const dt = new Date(Date.UTC(y, m - 1, d));
+        return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+      }
+      function resourceUseValue(value, path) {
+        if (value === void 0) return null;
+        const source = requireRecord(value, path);
+        const mode = source.mode;
+        if (mode !== "relative" && mode !== "fixed") {
+          invalid(`${path}.mode`, "must be relative or fixed");
+        }
+        const allowed = mode === "relative" ? ["mode", "offsetDays", "days", "startTime", "endTime"] : ["mode", "start", "end", "startTime", "endTime", "timeZone"];
+        for (const key of Object.keys(source)) {
+          if (!allowed.includes(key)) invalid(`${path}.${key}`, "is not a resource use field");
+        }
+        const hasStartTime = source.startTime !== void 0;
+        const hasEndTime = source.endTime !== void 0;
+        if (hasStartTime !== hasEndTime) {
+          invalid(path, "must include both startTime and endTime or omit both");
+        }
+        if (hasStartTime) {
+          if (typeof source.startTime !== "string" || !CLOCK_TIME_PATTERN.test(source.startTime))
+            invalid(`${path}.startTime`, "must be HH:MM");
+          if (typeof source.endTime !== "string" || !CLOCK_TIME_PATTERN.test(source.endTime))
+            invalid(`${path}.endTime`, "must be HH:MM");
+        }
+        if (mode === "relative") {
+          if (!Number.isSafeInteger(source.offsetDays) || source.offsetDays < 0 || source.offsetDays > 3650)
+            invalid(`${path}.offsetDays`, "must be an integer from 0 to 3650");
+          if (!Number.isSafeInteger(source.days) || source.days < 1 || source.days > 3650)
+            invalid(`${path}.days`, "must be an integer from 1 to 3650");
+          if (hasStartTime && source.days === 1 && source.endTime <= source.startTime) {
+            invalid(`${path}.endTime`, "must be after startTime on a single day");
+          }
+          return {
+            mode: "relative",
+            offsetDays: source.offsetDays,
+            days: source.days,
+            ...hasStartTime ? { startTime: source.startTime, endTime: source.endTime } : {}
+          };
+        }
+        if (!validIsoDay(source.start)) invalid(`${path}.start`, "must be YYYY-MM-DD");
+        const end = source.end === void 0 ? source.start : source.end;
+        if (!validIsoDay(end)) invalid(`${path}.end`, "must be YYYY-MM-DD");
+        if (end < source.start) invalid(`${path}.end`, "must be on or after start");
+        if (hasStartTime && end === source.start && source.endTime <= source.startTime) {
+          invalid(`${path}.endTime`, "must be after startTime on a single day");
+        }
+        let timeZone;
+        if (source.timeZone !== void 0) {
+          if (typeof source.timeZone !== "string" || !source.timeZone.trim() || source.timeZone.length > 80)
+            invalid(`${path}.timeZone`, "must be a valid IANA time zone");
+          try {
+            new Intl.DateTimeFormat("en", { timeZone: source.timeZone.trim() });
+          } catch {
+            invalid(`${path}.timeZone`, "must be a valid IANA time zone");
+          }
+          timeZone = source.timeZone.trim();
+        }
+        return {
+          mode: "fixed",
+          start: source.start,
+          ...end !== source.start ? { end } : {},
+          ...hasStartTime ? { startTime: source.startTime, endTime: source.endTime } : {},
+          ...timeZone ? { timeZone } : {}
+        };
+      }
       function resourcesValue(value, path) {
         if (value === void 0) return null;
         const list = requireArray(value, path, MAX_RESOURCES);
@@ -2135,12 +2151,23 @@ const scope = { crypto: globalThis.crypto };
           const where = `${path}[${index}]`;
           const source = requireRecord(entry, where);
           for (const key2 of Object.keys(source))
-            if (!["kind", "id", "name"].includes(key2))
+            if (!["kind", "id", "name", "use"].includes(key2))
               invalid(`${where}.${key2}`, "is not a resource field");
           if (!RESOURCE_KINDS.includes(source.kind)) invalid(`${where}.kind`, "must be person or item");
           const name = stringValue(source.name, `${where}.name`, MAX_RESOURCE_NAME, true);
-          const id = source.id === void 0 ? "" : stringValue(source.id, `${where}.id`, MAX_RESOURCE_ID, true);
-          const resource = { kind: source.kind, ...id ? { id } : {}, name };
+          const id = source.id === void 0 ? "" : stringValue(
+            source.id,
+            `${where}.id`,
+            typeof source.id === "string" && source.id.startsWith("booking:[") ? 4096 : MAX_RESOURCE_ID,
+            true
+          );
+          const use = resourceUseValue(source.use, `${where}.use`);
+          const resource = {
+            kind: source.kind,
+            ...id ? { id } : {},
+            name,
+            ...use ? { use } : {}
+          };
           const key = resourceKey(resource);
           if (seen.has(key)) invalid(where, "duplicate resource");
           seen.add(key);
@@ -2197,7 +2224,12 @@ const scope = { crypto: globalThis.crypto };
           ...own,
           dependsOn: [...record.dependsOn || []],
           ...record.assignee ? { assignee: record.assignee } : {},
-          ...record.resources?.length ? { resources: record.resources.map((resource) => ({ ...resource })) } : {}
+          ...record.resources?.length ? {
+            resources: record.resources.map((resource) => ({
+              ...resource,
+              ...resource.use ? { use: { ...resource.use } } : {}
+            }))
+          } : {}
         };
         if (from === "period") return { ...common, progress: 0, start: record.start, end: record.end };
         if (type === "milestone")
@@ -2366,9 +2398,15 @@ const scope = { crypto: globalThis.crypto };
       }
       function withoutPlanLinks(value) {
         const project = normalizeProject(value);
+        delete project.manifest.bookingId;
         for (const item of project.items) {
           delete item.source;
-          if (item.resources) item.resources = item.resources.map(({ kind, name }) => ({ kind, name }));
+          if (item.resources)
+            item.resources = item.resources.map(({ kind, name, use }) => ({
+              kind,
+              name,
+              ...use ? { use: { ...use } } : {}
+            }));
         }
         const { baseline } = project.manifest;
         if (baseline) for (const entry of [baseline, ...baseline.earlier ?? []]) delete entry.contracts;
@@ -2586,9 +2624,6 @@ const scope = { crypto: globalThis.crypto };
         uuid
       });
       var {
-        copyForCalendar,
-        serializeCalendarMetadata,
-        deserializeCalendarMetadata,
         encodeFile,
         decodeFile,
         encodeBackup,
@@ -2710,10 +2745,7 @@ const scope = { crypto: globalThis.crypto };
         deserializeItems,
         serializeViews,
         deserializeViews,
-        copyForCalendar,
         stripTracking,
-        serializeCalendarMetadata,
-        deserializeCalendarMetadata,
         encodeFile,
         decodeFile,
         encodeBackup,
@@ -3578,7 +3610,7 @@ const scope = { crypto: globalThis.crypto };
       var VIEW_AXIS_ALIASES = { summarize: "timelineSummarizeBy" };
       var KINDS = { a: "activity", s: "milestone", p: "period" };
       var LAYOUTS = { classic: "single-label", compact: "compact" };
-      var STYLES = ["minimal", "airy", "contrast", "terminal"];
+      var STYLES = ["minimal", "contrast", "terminal"];
       var DATE_PATTERN = /^(?:\d{4}-)?\d{2}-\d{2}$/;
       var isReadable = (fragment) => /^#?t=/.test(String(fragment ?? ""));
       var same = (left, right) => left.trim().toLocaleLowerCase("en") === right.trim().toLocaleLowerCase("en");
@@ -3905,7 +3937,7 @@ const scope = { crypto: globalThis.crypto };
           const view = {};
           const word = mode.trim().toLowerCase();
           if (VIEWS[word]) view.view = VIEWS[word];
-          else if (LAYOUTS[word] || STYLES.includes(word)) settings.unshift(word);
+          else if (LAYOUTS[word] || word === "airy" || STYLES.includes(word)) settings.unshift(word);
           else note("v", `${JSON.stringify(mode)} is not timeline, board, list or flow`);
           for (const setting of settings) {
             const plain = setting.trim().toLowerCase();
@@ -3923,6 +3955,7 @@ const scope = { crypto: globalThis.crypto };
               classic = plain === "classic";
               continue;
             }
+            if (plain === "airy") continue;
             if (STYLES.includes(plain)) {
               view.presentationStyle = plain;
               continue;
@@ -5486,7 +5519,8 @@ const scope = { crypto: globalThis.crypto };
           "agenda",
           "calendar",
           "run",
-          "todo"
+          "todo",
+          "resources"
         ];
         const VIEW_FIELDS = {
           type: "view",
@@ -5500,7 +5534,7 @@ const scope = { crypto: globalThis.crypto };
           style: "presentationStyle"
         };
         const LAYOUTS = { classic: "single-label", compact: "compact" };
-        const STYLES = ["standard", "minimal", "airy", "contrast", "terminal"];
+        const STYLES = ["standard", "minimal", "contrast", "terminal"];
         const DIMENSION_VIEW_KEYS = /* @__PURE__ */ new Set(["groupBy", "colorBy", "rows", "columns"]);
         const KEYS = {
           plan: [

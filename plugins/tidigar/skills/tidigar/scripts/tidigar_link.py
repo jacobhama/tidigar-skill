@@ -14,7 +14,7 @@ VIEW = {"type": "view", "groupBy": "group", "colorBy": "color", "rows": "row",
         "layout": "timelineActivityRows", "style": "presentationStyle"}
 # classic: one activity per row under a fixed label, as in MS Project; compact: shared rows.
 LAYOUTS = {"classic": "single-label", "compact": "compact"}
-STYLES = ["standard", "minimal", "airy", "contrast", "terminal"]
+STYLES = ["standard", "minimal", "contrast", "terminal"]
 KEYS = {"plan": ["$schema", "version", "name", "description", "costCurrency", "costUnit", "workDays", "dimensions",
                  "activities", "milestones", "periods", "view"],
         "activity": ["key", "title", "start", "end", "description", "estimatedCostMinor", "progress", "values", "dependsOn", "startAfter"],
@@ -23,7 +23,7 @@ KEYS = {"plan": ["$schema", "version", "name", "description", "costCurrency", "c
         "option": ["name", "color"], "view": list(VIEW)}
 AXES = {"rows": "row", "columns": "col", "color": "color", "group": "group", "sum": "timelineSummarizeBy"}
 AXIS_ALIASES = {"summarize": "timelineSummarizeBy"}
-MODES = {"grid": "board", "timeline": "timeline", "list": "list", "flow": "flow", "dashboard": "dashboard", "wheel": "wheel", "agenda": "agenda", "calendar": "calendar", "run": "run", "todo": "todo"}
+MODES = {"grid": "board", "timeline": "timeline", "list": "list", "flow": "flow", "dashboard": "dashboard", "wheel": "wheel", "agenda": "agenda", "calendar": "calendar", "run": "run", "todo": "todo", "resources": "resources"}
 DATE_RE = re.compile(r"^(?:\d{4}-)?\d{2}-\d{2}$")
 
 
@@ -345,8 +345,8 @@ def to_payload(plan):
             continue
         value = view[key]
         if key == "type":
-            if value not in ("timeline", "grid", "list", "flow", "dashboard", "wheel", "agenda", "calendar", "run", "todo"):
-                fail("view.type", "must be timeline, grid, list, flow, dashboard, wheel, agenda, calendar, run, todo")
+            if value not in ("timeline", "grid", "list", "flow", "dashboard", "wheel", "agenda", "calendar", "run", "todo", "resources"):
+                fail("view.type", "must be timeline, grid, list, flow, dashboard, wheel, agenda, calendar, run, todo, resources")
             o["view"] = value
         elif key in ("start", "end"):
             o[field] = iso(day(value, f"view.{key}"))

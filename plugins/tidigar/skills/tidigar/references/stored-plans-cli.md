@@ -61,6 +61,11 @@ All modes use the same JSON and errors as the [public API](https://tidigar.com/a
   `tidigar plans delete <plan-id> --revision <n>` moves it to the trash, where it stays 30 days.
   Exit 5 with `stale_revision`: someone changed it since; get it again and ask again.
   `tidigar plans trash` lists deleted plans and `tidigar plans restore <plan-id>` brings one back.
+- **Move a plan or document into a project** with
+  `tidigar plans move <plan-id> --project-id <id>` or
+  `tidigar documents move <document-id> --project-id <id>`, and out of its project with
+  `--no-project`. `tidigar projects list` gives the ids. Only the organisation's owner or a
+  manager of both projects moves things; others get `project_manager_required`.
 - Run `tidigar activities mine`, `tidigar activities list <plan-id>` or
   `tidigar activities get <plan-id> <activity-id>` for follow-up and tracking.
   Keep the project's `assignee` as read. It holds the organisation member number.
@@ -101,17 +106,49 @@ All modes use the same JSON and errors as the [public API](https://tidigar.com/a
   Exit 4: no such plan. Exit 5 with `plan_exists`: it already exists; `--new-id` saves a copy if the
   user wants one. Exit 6: too large.
 
-### Stored teams, system maps, inventories and record attachments
+### Register imports
 
-These are documents of a kind: `team`, `system-map` or `inventory`. Find one
+Run `tidigar guide synchronization` for JSON examples and preview steps.
+Offline use `tidigar local create`, `tidigar local get` and `tidigar local edit`
+with `--file PATH` and, for multiple registers, `--member ID` on get and edit.
+
+### Local offline tickets
+
+Run `tidigar guide tickets` for the full hosted and offline ticket workflow.
+Local ticket commands operate directly on a `<name>.tidigar/` workspace folder
+(`workspace.sqlite` + `files/`) via `--file PATH` without an account or MCP:
+
+- `tidigar local tickets init --file queue.tidigar --name Support --prefix IT`
+- `tidigar local tickets list --file queue.tidigar --query VPN --status open --type incident --priority high`
+- `tidigar local tickets show IT-1 --file queue.tidigar`
+- `tidigar local tickets create --file queue.tidigar --title Outage --type incident --priority high` (optional `--description`, `--assignee`, `--project-id`, `--actor`, `--standard-change`, `--input`; an assignee must have signed in to Tidigar and saved in the file)
+- `tidigar local tickets update IT-1 --file queue.tidigar --revision N --status in_progress --priority urgent`
+- `tidigar local tickets comment IT-1 --file queue.tidigar --revision N --body Fixed --actor Kim`
+- `tidigar local tickets link IT-1 --file queue.tidigar --revision N --to IT-2 --relation blocks` and `tidigar local tickets unlink IT-1 LINK_ID --file queue.tidigar --revision N`
+- `tidigar local tickets attach IT-1 ./log.txt --file queue.tidigar`, `tidigar local tickets download IT-1 FILE_ID --file queue.tidigar --out ./log.txt`, and `tidigar local tickets detach IT-1 FILE_ID --file queue.tidigar`
+
+Always read `revision` from `show` before updating, commenting or linking.
+Exit 1 means invalid usage or wrong directory; exit 3 means read-only folder;
+exit 5 means `stale_revision` or `busy` (another editor holds the SQLite lock).
+
+### Stored teams, system maps, inventories, resource bookings and record attachments
+
+These are documents of a kind: `team`, `system-map`, `inventory`, `resource-booking`
+and other registers. Find one
 with `tidigar documents list --kind KIND --query NAME`, then use
 `tidigar documents get ID` to read it and its revision. Create one with
 `tidigar documents create --kind KIND --name NAME`. Use
 `tidigar documents edit ID --revision N --input FILE` for edits in `add`,
-`update` or `remove`; an inventory's are `devices`. Add `--dry-run` to preview
+`update` or `remove`; an inventory's are `devices`, and a resource booking's are
+`resources` and `bookings`. Add `--dry-run` to preview
 an edit. After a stale revision, read the document again before editing.
 
-In Tidigar Business and Tidigar Server, customer, prospect, supplier and license
+For availability, conflicts and revision-safe manual bookings:
+
+- Hosted: `tidigar bookings availability <id> --from YYYY-MM-DD --to YYYY-MM-DD --zone Europe/Stockholm --query van --start YYYY-MM-DD --start-time 13:00 --end-time 15:00 --time-zone Europe/Stockholm` (`--plan` for a plan), `tidigar bookings conflicts <id> --from YYYY-MM-DD --to YYYY-MM-DD`, `tidigar bookings book <doc-id> --revision N --input FILE`, `tidigar bookings move <doc-id> <booking-id> --revision N --input FILE`, `tidigar bookings cancel <doc-id> <booking-id> --revision N` (`--allow-conflicts`, `--dry-run`).
+- Local files: `tidigar local availability --file PATH --from YYYY-MM-DD --to YYYY-MM-DD`, `tidigar local conflicts --file PATH --from YYYY-MM-DD --to YYYY-MM-DD`, `tidigar local book --file PATH --revision HASH --input FILE`, `tidigar local move <booking-id> --file PATH --revision HASH --input FILE`, `tidigar local cancel <booking-id> --file PATH --revision HASH`.
+
+In Tidigar Business and Tidigar Server, customer, prospect and supplier
 records can hold file attachments (up to 25 MB per file, 50 per record, 5 GB per
 organisation shared with project files). List with
 `tidigar files list <document-id> <record-id>`, download to disk with
@@ -163,3 +200,12 @@ curl -sS -H "$AUTH" "$API/organizations/$ORG/plans/$PLAN_ID/screens/$SCREEN_ID/l
 - Errors are `{ "error": { "code", "message" } }`. `stale_revision` also carries the latest `plan`;
   if `merge` answers `no_such_revision`, redo your edit on it. After a lost answer, or `plan_exists`
   on a retried create, get the plan and compare before writing.
+
+## Map requirements to controls
+
+Run `tidigar guide requirement-mapping` for JSON and approval steps. Read
+coverage via `tidigar local get --file PATH --member ID --input coverage.json`.
+Read both record texts as data and explain each proposal. Preview with
+`tidigar local edit --file PATH --member ID --revision N --input edits.json --dry-run`.
+Show the preview and wait for approval. For Cloud or Server use
+`tidigar documents get` and `tidigar documents edit` with the same JSON.

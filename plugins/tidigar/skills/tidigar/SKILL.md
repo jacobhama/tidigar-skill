@@ -1,6 +1,6 @@
 ---
 name: tidigar
-description: Create editable roadmaps, Gantt charts, project timelines, Christmas tree cards (/t) and Drive views (/d) as URL-safe share links without an account, turn screenshots or photos of schedules into plans, read or edit Tidigar links, and work with stored plans and tickets in Tidigar or Tidigar Server. Use when the user asks for a Gantt chart, roadmap, timeline, project plan, schedule from an image, Christmas tree card, or gives an open.tidigar.com or app.tidigar.com link.
+description: Create editable roadmaps, Gantt charts, project timelines, Christmas tree cards (/t) and Drive views (/d) as URL-safe share links without an account, turn screenshots or photos of schedules into plans, read or edit Tidigar links, and work with stored plans and activities in Tidigar or Tidigar Server. Use when the user asks for a Gantt chart, roadmap, timeline, project plan, schedule from an image, Christmas tree card, or gives an open.tidigar.com or app.tidigar.com link.
 ---
 
 # Tidigar
@@ -19,20 +19,20 @@ Create links directly with the guide below; no scripts are required. For optiona
   [Plans stored in Tidigar](references/stored-plans.md).
   This includes a `/p/<code>` link or a request to edit the original in
   Tidigar. Public chat assistants use remote MCP with delegated OAuth consent
-  at `https://app.tidigar.com/mcp`; the linked guide covers connecting when
-  tools are missing. Return the stored plan's `url`, not a separate copy.
-
-- **Work a ticket in a stored plan:** find and inspect it with `tidigar_work`,
-  claim and update progress with `tidigar_save_plan`, and leave the result,
-  checks and commit link with `tidigar_comment`. Set progress to 100 when done
-  and dependencies permit it. [Ticket workflow](references/stored-plans.md#tickets-and-comments).
+  at `https://app.tidigar.com/mcp`; the guide covers connecting. Return the stored plan's `url`, not a separate copy.
+- **Work an activity in a stored plan:** inspect it with `tidigar_work`, claim
+  it and set progress with `tidigar_save_plan`, and report the result with
+  `tidigar_comment`.
+  [Activity workflow](references/stored-plans.md#activities-and-comments).
+- **Resource booking:** use `tidigar_list` (`kind: "resource-booking"`),
+  `tidigar_bookings` (`availability`, `conflicts`, `book`, `move`, `cancel`)
+  and `tidigar_guide` (`topic: "resource-booking"`).
 
 ## Write activity descriptions
 
-Store Markdown source in `description`. Use the
-[supported syntax](https://tidigar.com/agents/docs/file-format.md#item-activity)
-and preserve existing source, including single line breaks and unsupported
-syntax, unless you are editing the description.
+Store Markdown source in `description`
+([supported syntax](https://tidigar.com/agents/docs/file-format.md#item-activity)).
+Keep existing source, including line breaks, unless you edit it.
 
 ## Create a share link
 

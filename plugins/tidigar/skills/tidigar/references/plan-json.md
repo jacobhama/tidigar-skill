@@ -71,7 +71,7 @@ directly, use [llms.txt](https://tidigar.com/llms.txt).
   `columns` take dimension names. Except for `groupBy`, they also take `"@progress"`.
   `start` and `end` set the timeline range. `layout` is
   `"classic"`, one activity per row under a label column as in MS Project, or `"compact"`,
-  activities sharing rows; `style` is `"minimal"`, `"airy"`, `"contrast"` or `"terminal"`. Left out,
+  activities sharing rows; `style` is `"minimal"`, `"contrast"` or `"terminal"`. Left out,
   the link opens a timeline over the plan's dates, grouped and colored by the first dimension, and
   its board has the first dimension as rows and the second as columns.
 - A link holds roughly 20–30 activities. If too large, shorten titles, drop descriptions or merge

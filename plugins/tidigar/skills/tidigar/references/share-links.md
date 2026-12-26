@@ -114,7 +114,7 @@ p1=Autumn_break,10-26,5
   `rows:` and `columns:`. Add `costs` to show totals, with optional List
   grouping as in `v=list,costs,cost-group:Team`.
 - Timeline layout is `classic` (one activity per row, fixed labels and reference
-  keys) or `compact` (shared rows). Styles are `minimal`, `airy`, `contrast`
+  keys) or `compact` (shared rows). Styles are `minimal`, `contrast`
   and `terminal`. A layout or style alone selects the timeline, as in `v=classic`.
 
 Use `progress` for rows or columns and `color:progress` or
