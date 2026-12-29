@@ -143,6 +143,10 @@ with `tidigar documents list --kind KIND --query NAME`, then use
 `resources` and `bookings`. Add `--dry-run` to preview
 an edit. After a stale revision, read the document again before editing.
 
+Edit `information-assets` via `informationAssets`. Set CIA levels by name,
+key or ID. Clear with `null`. Use `systemMapId` and per-asset `systemIds`.
+Read `systemReview` in the summary or local member.
+
 For availability, conflicts and revision-safe manual bookings:
 
 - Hosted: `tidigar bookings availability <id> --from YYYY-MM-DD --to YYYY-MM-DD --zone Europe/Stockholm --query van --start YYYY-MM-DD --start-time 13:00 --end-time 15:00 --time-zone Europe/Stockholm` (`--plan` for a plan), `tidigar bookings conflicts <id> --from YYYY-MM-DD --to YYYY-MM-DD`, `tidigar bookings book <doc-id> --revision N --input FILE`, `tidigar bookings move <doc-id> <booking-id> --revision N --input FILE`, `tidigar bookings cancel <doc-id> <booking-id> --revision N` (`--allow-conflicts`, `--dry-run`).

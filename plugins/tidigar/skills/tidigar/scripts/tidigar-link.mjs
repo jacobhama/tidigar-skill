@@ -2250,12 +2250,44 @@ const scope = { crypto: globalThis.crypto };
           }
         };
       }
-      function sourceValue(value, path, ownProjectId) {
+      var SOURCE_PATH_LIKE = /[\\/]|^[a-zA-Z]:/;
+      function sourceValue(value, path, ownProjectId, { crossFile = false } = {}) {
         if (value === void 0) return null;
         const source = requireRecord(value, path);
         const projectId = uuidValue(source.projectId, `${path}.projectId`);
         if (projectId === ownProjectId) invalid(`${path}.projectId`, "must name another plan");
-        return { projectId, id: uuidValue(source.id, `${path}.id`) };
+        const id = uuidValue(source.id, `${path}.id`);
+        const result = { projectId, id };
+        if (!crossFile) {
+          for (const key of ["workspaceId", "workspaceName", "documentName", "sourceRevision"]) {
+            if (source[key] !== void 0) invalid(`${path}.${key}`, "not supported on periods");
+          }
+          return result;
+        }
+        if (source.workspaceId === void 0) {
+          for (const key of ["workspaceName", "documentName", "sourceRevision"]) {
+            if (source[key] !== void 0) invalid(`${path}.${key}`, "requires workspaceId");
+          }
+          return result;
+        }
+        const workspaceId = stringValue(source.workspaceId, `${path}.workspaceId`, 180, true);
+        if (SOURCE_PATH_LIKE.test(workspaceId))
+          invalid(`${path}.workspaceId`, "must be a non-path identifier");
+        result.workspaceId = workspaceId;
+        if (source.workspaceName !== void 0) {
+          const workspaceName = stringValue(source.workspaceName, `${path}.workspaceName`, 120, false);
+          if (workspaceName) result.workspaceName = workspaceName;
+        }
+        if (source.documentName !== void 0) {
+          const documentName = stringValue(source.documentName, `${path}.documentName`, 200, false);
+          if (documentName) result.documentName = documentName;
+        }
+        if (source.sourceRevision !== void 0) {
+          if (!Number.isSafeInteger(source.sourceRevision) || source.sourceRevision < 0)
+            invalid(`${path}.sourceRevision`, "must be a non-negative integer");
+          result.sourceRevision = source.sourceRevision;
+        }
+        return result;
       }
       var FOREIGN_FIELDS = Object.freeze({
         activity: Object.freeze(["fixed", "source"]),
@@ -2310,7 +2342,7 @@ const scope = { crypto: globalThis.crypto };
         const start = source.start === void 0 ? void 0 : scaleValue(source.start, `${path}.start`);
         const fixed = booleanValue(source.fixed, `${path}.fixed`, false);
         if (fixed && start === void 0) invalid(`${path}.start`, "a fixed milestone needs a date");
-        const origin = sourceValue(source.source, `${path}.source`, base.projectId);
+        const origin = sourceValue(source.source, `${path}.source`, base.projectId, { crossFile: true });
         if (origin && !fixed) invalid(`${path}.source`, "needs a fixed milestone");
         const assignee = assigneeValue(source.assignee, `${path}.assignee`);
         const resources = resourcesValue(source.resources, `${path}.resources`);

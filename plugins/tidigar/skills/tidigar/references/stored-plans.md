@@ -188,7 +188,7 @@ The tool schemas supplied by the server define field types and limits.
 | `tidigar_files` | `action`, `documentId`, `recordId`, `fileId?`, `name?`, `contentType?`, `text?`, `base64?` |
 | `tidigar_tickets` | `action`, `projectId?`, `ticket?`, `revision?`, `type?`, `status?`, `open?`, `priority?`, `title?`, `description?`, `assigneeAccountId?`, `takeOver?`, `force?`, `body?`, `target?`, `relation?`, `linkId?`, `q?`, `unassigned?`, `assignee?`, `cursor?`, `limit?`, `sort?` |
 | `tidigar_bookings` | `action`, `documentId?`, `planId?`, `revision?`, `bookingId?`, `from?`, `to?`, `zone?`, `resource?`, `type?`, `query?`, `start?`, `startTime?`, `end?`, `endTime?`, `timeZone?`, `name?`, `kind?`, `notes?`, `resources?`, `allowConflicts?`, `dryRun?` |
-| `tidigar_save_document` | `kind?`, `id?`, `revision?`, `name?`, `projectId?`, `add?`, `update?`, `remove?`, `sync?`, `mappingChanges?`, `dryRun?` |
+| `tidigar_save_document` | `kind?`, `id?`, `revision?`, `name?`, `projectId?`, `add?`, `update?`, `remove?`, `sync?`, `mappingChanges?`, `systemMapId?`, `dryRun?` |
 | `tidigar_review_report` | `id`, `audience?`, `recipient?`, `format?`, `lang?` |
 | `tidigar_save_transformation` | `id?`, `revision?`, `name?`, `teamId?`, `mapId?`, `planIds?`, `steps?`, `changes?`, `removeChanges?`, `dryRun?` |
 
